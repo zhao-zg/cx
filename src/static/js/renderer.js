@@ -214,8 +214,62 @@
             win.CXSearch._cacheTraining(batchPath, data);
           }
         }, 0);
+        // 异步预缓存诗歌/标语图片（不阻塞渲染）
+        prefetchTrainingImages(batchPath, data);
         return data;
       });
+  }
+
+  // 打开训练时顺手把图片（诗歌 hymn_*.png / 标语诗歌）也缓存下来。
+  // 图片只在「诗歌」页被请求：用户没点过诗歌页就直接断网，诗歌图不在 Cache Storage
+  // 里，离线打开就是空图。这里在 training.json 到手后后台补齐，缓存到 cx-main
+  // （与资源管理器的删除逻辑按训练路径前缀清理一致）。
+  function prefetchTrainingImages(batchPath, data) {
+    try {
+      if (!('caches' in win) || !batchPath || batchPath.indexOf('local-') === 0) return;
+      if (win.navigator && win.navigator.onLine === false) return;
+      // Capacitor 原生 App 的资源在 APK 包内，无需联网缓存
+      if (win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform()) return;
+    } catch (e) { return; }
+
+    var list = [], seen = {};
+    function add(p) {
+      if (!p || /^data:/i.test(p) || seen[p]) return;
+      seen[p] = 1;
+      list.push(p);
+    }
+    var chapters = (data && data.chapters) || [];
+    for (var i = 0; i < chapters.length; i++) {
+      var imgs = chapters[i].hymn_images;
+      if (imgs && imgs.length) {
+        for (var j = 0; j < imgs.length; j++) add(imgs[j]);
+      } else if (chapters[i].hymn_image) {
+        add(chapters[i].hymn_image);
+      }
+    }
+    var motto = data && data.motto_song_images;
+    if (motto && motto.length) {
+      for (var k = 0; k < motto.length; k++) add(motto[k]);
+    } else if (data && data.motto_song_image) {
+      add(data.motto_song_image);
+    }
+    if (!list.length) return;
+
+    var root = win.CX_ROOT || './';
+    var idx = 0;
+    caches.open('cx-main').then(function (cache) {
+      function next() {
+        if (idx >= list.length) return;
+        var url = root + batchPath + '/' + list[idx++];
+        cache.match(url).then(function (hit) {
+          if (hit) return next();
+          return fetch(url).then(function (r) {
+            if (r && r.ok) return cache.put(url, r.clone());
+          }).catch(function() {}).then(next);
+        }).catch(function () { next(); });
+      }
+      next();
+    }).catch(function () {});
   }
 
   // 从经文文本中提取所有引用（与 Python 的 _extract_verse_refs 等价）
@@ -928,7 +982,37 @@
 
   // ── 天翻页（晨读）─ 与 morning_revival.html 内嵌脚本一致 ──────────
 
+  // 分页器容器高度实时同步（模块级状态）。
+  // 晨读各天内容在首帧之后仍会变化：经文块 {N} 注号/[a] 串珠要等 bible-text.json
+  // 异步加载完成后才注入、字体加载/字号切换、图片懒加载等都会改变当天高度。
+  // 固定时间点重算在慢设备首次加载大 JSON 时可能错过，导致 .pages-container
+  // 高度偏小、当天最底部被 overflow:hidden 截断；退出重进或切天时数据已缓存、
+  // 高度正确，所以症状是"有时候不显示"。这里用 ResizeObserver 实时跟随。
+  var _pagerObserver = null;
+  var _pagerSyncHeight = null;
+
+  document.addEventListener('cx:scriptureBlocksRendered', function () {
+    if (_pagerSyncHeight) _pagerSyncHeight();
+  });
+  // 页面从后台恢复 / 冷启动深链完成布局时补一次（后台渲染时测量值为 0）
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && _pagerSyncHeight) _pagerSyncHeight();
+  });
+  win.addEventListener('pageshow', function () {
+    if (_pagerSyncHeight) _pagerSyncHeight();
+  });
+
+  function releasePagerObserver() {
+    if (_pagerObserver) {
+      try { _pagerObserver.disconnect(); } catch (e) {}
+      _pagerObserver = null;
+    }
+    _pagerSyncHeight = null;
+  }
+
   function initDayPager(initialPage) {
+    // 上一次渲染的观察器先释放，避免持续监听已从 DOM 移除的旧节点
+    releasePagerObserver();
     var container = document.querySelector('.pages-container');
     if (!container) return;
     var totalPages = parseInt(container.dataset.totalPages, 10) || 0;
@@ -941,6 +1025,22 @@
     var nextBtn = document.getElementById('nextBtn');
     var indicator = document.getElementById('pageIndicator');
     var currentPage = 0;
+
+    // 以 1px 精度把容器高度对齐到当前天（rAF 合并多次触发）
+    var _hRaf = 0;
+    function syncActiveHeight() {
+      if (_hRaf) return;
+      _hRaf = requestAnimationFrame(function () {
+        _hRaf = 0;
+        var active = pages[currentPage];
+        if (!active || !active.isConnected) return;
+        var h = active.offsetHeight;
+        if (h > 0 && Math.abs(h - (parseInt(container.style.height, 10) || 0)) > 1) {
+          container.style.height = h + 'px';
+        }
+      });
+    }
+    _pagerSyncHeight = syncActiveHeight;
 
     function setTrack(pct, animate) {
       // 重置容器内 scrollTop/scrollLeft，防止浏览器在选中文字时隐式滚动 overflow:hidden 元素，
@@ -1000,6 +1100,8 @@
         if (h > 0 && Math.abs(h - cur) > 2) container.style.height = h + 'px';
       }, 300);
       if (scroll === true) win.scrollTo({top:0,behavior:'smooth'});
+      // 固定时间点重算之外再补一次 1px 精度的对齐，消除 <5px 的残余偏差
+      syncActiveHeight();
     }
 
     if (prevBtn) prevBtn.addEventListener('click', function(){ if (currentPage > 0) showPage(currentPage - 1, true); });
@@ -1077,6 +1179,18 @@
     }
     setTimeout(_forceUpdateHeight, 400);
     setTimeout(_forceUpdateHeight, 1500);
+
+    // ── 实时跟随当天内容高度变化 ──────────────────────────────────────
+    // 经文注号/串珠注入、字体加载、字号切换、图片懒加载等均可能发生在上述
+    // 固定时间点之后；ResizeObserver 在尺寸变化时立即补齐容器高度。
+    if (win.ResizeObserver) {
+      _pagerObserver = new win.ResizeObserver(function () { syncActiveHeight(); });
+      pages.forEach(function (p) { _pagerObserver.observe(p); });
+      // 容器自身也要观察：若初始化时页面不可见/处于后台，测量高度为 0 而未能
+      // 写入内联高度，容器会被最高的那一天撑开（当天下方出现大片空白、翻页
+      // 按钮被推出视口），此处可在布局完成后自动纠正。
+      _pagerObserver.observe(container);
+    }
 
     // ── 防止浏览器在选中文字时隐式滚动 overflow:hidden 容器 ──────────────
     // setTrack/showPage 已在翻页时重置，但静止阅读时选中文字也会触发隐式滚动。
@@ -1176,6 +1290,8 @@
   // ── 设置内容并初始化全部功能 ─────────────────────────────────────────
 
   function setContent(html, viewType, batchPath, chapter, training) {
+    // 离开晨读分页器时释放高度观察器，避免持续监听已替换的旧节点
+    if (viewType !== 'cx') releasePagerObserver();
     showApp();
     var app = getApp();
     rescueThemeBtn(); // 防止按钮随 innerHTML 替换被销毁

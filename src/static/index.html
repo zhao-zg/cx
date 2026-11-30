@@ -779,9 +779,22 @@
                 var cov=checkUrls.length>0?hits/checkUrls.length:1;
                 if(cov<1)return{ok:false,coverage:cov,missingCore:missingUrls.length,missingCoreUrls:missingUrls,missingTrainings:[]};
                 if(!trainings||!trainings.length)return{ok:true,coverage:1,missingCore:0,missingTrainings:[]};
-                var missingT=trainings.filter(function(t){return!keys.some(function(k){return k==='cx-'+t.path;});});
-                var tCov=(trainings.length-missingT.length)/trainings.length;
-                return{ok:tCov>=1,coverage:tCov,missingCore:0,missingTrainings:missingT.map(function(t){return t.path;})};
+                // 除 training.json 外，还要核对 images 清单（诗歌/标语图片）是否真的进了缓存。
+                // 诗歌图片只在诗歌页被请求，不核对就会出现「缓存完整」但离线读诗歌空图的情况。
+                function trainingComplete(t){
+                    if(!keys.some(function(k){return k==='cx-'+t.path;}))return Promise.resolve(false);
+                    var imgs=t.images||[];
+                    if(!imgs.length)return Promise.resolve(true);
+                    var base=(window.location.origin||'')+'/'+t.path+'/';
+                    return Promise.all(imgs.map(function(img){
+                        return caches.match(base+img).then(function(r){return !!r;}).catch(function(){return true;});
+                    })).then(function(hits){return hits.every(Boolean);});
+                }
+                return Promise.all(trainings.map(trainingComplete)).then(function(done){
+                    var missingT=trainings.filter(function(t,i){return !done[i];});
+                    var tCov=(trainings.length-missingT.length)/trainings.length;
+                    return{ok:tCov>=1,coverage:tCov,missingCore:0,missingTrainings:missingT.map(function(t){return t.path;})};
+                });
             });
         }).catch(function(){return{ok:false,coverage:0,missingCore:0,missingTrainings:[]};});
     }

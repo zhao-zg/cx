@@ -886,7 +886,8 @@ def process_batch_txt(batch_folder, config, batch_config, safe_batch_name, txt_f
         'title': meta.get('title', ''),
         'chapter_count': meta.get('chapter_count', 0),
         'path': safe_batch_name,
-        'images': meta.get('images', []),
+        'images': _collect_training_images(config['output_dir'], safe_batch_name)
+                  or meta.get('images', []),
         'version': meta.get('version', ''),
         'is_collection': False,
     }
@@ -1160,7 +1161,8 @@ def process_batch_epub(batch_folder, config, batch_config, safe_batch_name, epub
         'title': meta.get('title', ''),
         'chapter_count': meta.get('chapter_count', 0),
         'path': safe_batch_name,
-        'images': meta.get('images', []),
+        'images': _collect_training_images(config['output_dir'], safe_batch_name)
+                  or meta.get('images', []),
         'version': meta.get('version', ''),
         'is_collection': False,
     }
@@ -1311,6 +1313,23 @@ def process_batch(batch_folder, config, bible_dict: BibleDict = None):
 
 
 
+def _collect_training_images(output_dir, path):
+    """以磁盘为准收集训练目录下的图片相对路径（images/xxx.png）。
+
+    trainings.json 的 images 字段是 PWA 首次安装/更新时预缓存的清单；
+    诗歌图片（hymn_*.png）由 TXT/EPUB 管线的后处理补丁写入磁盘，并不写入上游
+    training.json 的 images 元数据，因此不能直接沿用元数据，否则离线读诗歌时
+    图片不在缓存里。这里统一扫描最终产物目录，保证清单与服务器文件一致。
+    """
+    images_dir = os.path.join(output_dir, path, 'images')
+    if not os.path.isdir(images_dir):
+        return []
+    return sorted(
+        f'images/{fn}' for fn in os.listdir(images_dir)
+        if fn.lower().endswith(('.png', '.jpg', '.jpeg', '.gif'))
+    )
+
+
 def _build_trainings_list(config, batch_results):
     """从 batch_results 和 output 目录中已有的历史训练构建训练列表。"""
     output_dir = config.get('output_dir', 'output')
@@ -1320,13 +1339,14 @@ def _build_trainings_list(config, batch_results):
     total_chapters = 0
 
     for result in batch_results:
+        disk_images = _collect_training_images(output_dir, result['path'])
         trainings.append({
             'year': result['year'],
             'season': result['season'],
             'title': result['title'],
             'chapter_count': result['chapter_count'],
             'path': result['path'],
-            'images': result.get('images', []),
+            'images': disk_images or result.get('images', []),
             'version': result.get('version', ''),
             'is_collection': result.get('is_collection', False),
         })
@@ -1360,11 +1380,7 @@ def _build_trainings_list(config, batch_results):
             with open(meta_path, 'r', encoding='utf-8') as f:
                 meta = json.load(f)
             chapter_count = len(meta.get('chapters', []))
-            images_dir = os.path.join(output_dir, entry, 'images')
-            images = []
-            if os.path.exists(images_dir):
-                images = [f'images/{fn}' for fn in os.listdir(images_dir)
-                          if fn.lower().endswith(('.png', '.jpg', '.jpeg', '.gif'))]
+            images = _collect_training_images(output_dir, entry)
             trainings.append({
                 'year': meta.get('year', int(entry[:4])),
                 'season': meta.get('season', ''),
