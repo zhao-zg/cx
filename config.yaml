@@ -17,7 +17,7 @@ batch_processing:
   # specific_trainings: []  # 注释掉此行，默认生成所有可用训练
 
 # 赞助功能（关闭后不发布二维码图片，前端自动隐藏顾念微工入口）
-sponsor_enabled: false
+sponsor_enabled: true
 # 顾念微工入口显示条件：累计前台使用时长达到该分钟数后才显示（默认 30 分钟）
 sponsor_show_minutes: 30
 # 顾念微工弹框中的外部链接（多个链接竞速择优跳转，全部不可达时按顺序兜底打开第一个）
