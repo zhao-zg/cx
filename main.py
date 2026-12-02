@@ -2066,7 +2066,7 @@ def main():
     if generate_version_file:
         try:
             print("\n生成版本信息...")
-            generate_version_file(config['output_dir'])
+            generate_version_file(config['output_dir'], sponsor_enabled=config.get('sponsor_enabled', True))
         except Exception as e:
             print(f"⚠ 版本信息生成失败: {e}")
     

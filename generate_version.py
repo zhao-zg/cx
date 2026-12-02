@@ -70,10 +70,11 @@ def _save_fingerprint(output_dir, fingerprint):
         pass
 
 
-def generate_version_file(output_dir='output', app_version=None, apk_file=None, apk_size=None):
+def generate_version_file(output_dir='output', app_version=None, apk_file=None, apk_size=None, sponsor_enabled=True):
     """生成 version.json 文件
     
     当 trainings.json 内容与上次构建不同时，自动递增 app_config.json 版本号。
+    sponsor_enabled: 是否启用赞助功能，写入 version.json 供前端检查更新时动态覆盖本地配置
     """
     
     config_file = None
@@ -139,6 +140,9 @@ def generate_version_file(output_dir='output', app_version=None, apk_file=None, 
     # 添加APK大小（如果提供）
     if apk_size is not None:
         version_info['apk_size'] = apk_size
+    
+    # 赞助开关：前端检查更新时据此动态隐藏/显示顾念微工入口
+    version_info['sponsor_enabled'] = sponsor_enabled
     
     # 保存到文件
     version_file = os.path.join(output_dir, 'version.json')

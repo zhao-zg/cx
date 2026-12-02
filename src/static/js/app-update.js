@@ -13,6 +13,29 @@
     window.CX._versionPromise = null;
     window.CX._fastestServerIdx = undefined; // smartFetch 首次调用时从 localStorage 恢复
 
+    // ── 服务器赞助配置覆盖 ──────────────────────────────────────────────
+    // 检查更新时从 version.json 读取 sponsor_enabled，覆盖 remote-config.js 的本地值，
+    // 实现服务端动态开关顾念微工入口（无需重新打包 APK）
+    function applyServerSponsorConfig(versionInfo) {
+        if (!versionInfo || typeof versionInfo.sponsor_enabled !== 'boolean') return;
+        if (!window.CX_SERVERS) return;
+        var serverVal = versionInfo.sponsor_enabled;
+        var localVal = window.CX_SERVERS.sponsorEnabled;
+        if (localVal === serverVal) return; // 无需变更
+        window.CX_SERVERS.sponsorEnabled = serverVal;
+        console.log('[赞助] 服务器配置覆盖: sponsorEnabled ' + localVal + ' → ' + serverVal);
+        var btn = document.getElementById('sponsorBtn');
+        if (!btn) return;
+        if (!serverVal) {
+            // 关闭：隐藏已显示的按钮，重置探测标记
+            btn.style.display = 'none';
+            btn.dataset.probed = '';
+        } else {
+            // 开启：重新评估是否满足显示条件
+            if (window.CX.evaluateSponsor) window.CX.evaluateSponsor();
+        }
+    }
+
     window.CX.getVersionInfo = function() {
         if (window.CX._versionPromise) return window.CX._versionPromise;
 
@@ -48,6 +71,7 @@
                     console.warn('[版本信息] 所有镜像失败，使用本地版本信息');
                 }
                 refreshServerDependentButtons();
+                applyServerSponsorConfig(result.value);
                 return result.value;
             }).catch(function() {
                 window.CX_SERVERS_REACHABLE = false;
@@ -64,6 +88,7 @@
             // PWA 的版本必须与实际下载资源的站点一致，不能取到其它镜像的版本。
             var localPromise = fetch(root + 'version.json' + (isPwa ? '?t=' + ts : ''), { cache: 'no-cache' })
                 .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+                .then(function(v) { applyServerSponsorConfig(v); return v; })
                 .catch(function() { return null; });
             // null 时清 _versionPromise，允许下次重试
             localPromise.then(function(v) {
