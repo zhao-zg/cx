@@ -176,12 +176,45 @@ def parse_week_head(p, title_fixes):
     # 列表元素为 [pattern, replacement]，按 re.sub 处理
     for pat, rep in title_fixes:
         title_cn = re.sub(pat, rep, title_cn)
+    # 英文篇题：Georgia-Bold 粗体行，常按语义断成 2~3 行居中排版
+    # （2026-05 实测 3 行：'…Abraham,' / 'the God of Isaac…' / 'to Become…'）。
+    # 旧逻辑只取 top<120 的首行，遇到行尾逗号/换行即截断，篇题因此缺失后半句。
+    # 这里以 enB 粗体行为准，跳过 'Week One' 与 '§ Day N'，按行距连续性收集完整标题。
     title_en = ''
-    for top, x0, t in en_all:
+    en_bold = sorted(p.get('en_font', {}).get('enB', []), key=lambda x: x[0])
+    title_parts = []
+    prev_top = None
+    for top, x0, t in en_bold:
         s = t.strip()
-        if top < 120 and re.match(r'^[A-Z]', s) and not re.match(r'^Week\s', s, re.I):
-            title_en = s
+        if not s:
+            continue
+        if re.match(r'^§', s) or re.match(r'^Week\s', s, re.I):
+            if title_parts:
+                break
+            continue
+        if not title_parts:
+            if top < 120 and re.match(r'^[A-Z“"‘\'(]', s):
+                title_parts.append(s)
+                prev_top = top
+            continue
+        # 标题续行与首行行距连续（标题 2~3 行约 27~30pt）；隔开一大段即为正文粗体
+        if prev_top is not None and top - prev_top > 40:
             break
+        title_parts.append(s)
+        prev_top = top
+    if title_parts:
+        # 与正文续行同一拼接规则：行尾 em-dash/连字符处无缝，普通断行补空格，
+        # 避免 'Noah— the Life' / 'Job— That' 这类标题出现多余空格。
+        title_en = title_parts[0]
+        for part in title_parts[1:]:
+            title_en = _join_title(title_en, part)
+    else:
+        # 兜底：个别版式标题非 enB 字体时，保留旧的首行提取逻辑
+        for top, x0, t in en_all:
+            s = t.strip()
+            if top < 120 and re.match(r'^[A-Z]', s) and not re.match(r'^Week\s', s, re.I):
+                title_en = s
+                break
     hymn_cn = ''
     for top, x0, t in cn_all:
         m = HYMN_CN_RE.match(t.strip())

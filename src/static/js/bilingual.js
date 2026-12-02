@@ -192,7 +192,10 @@
   // 输出消费端：scripture-popup.js（normalizeRef 将 ~—－ 归一为 -，故范围统一输出 -）
   // 数据实测形态：缩写带点/不带点、无空格书名（John6:63 / 2Thes. 2:10）、
   // 节后缀 a/b（bible-text.json 无字母后缀键 → 丢弃）、同书省略（Matt. 5:1; 28:19）、
-  // 同章多节（Rom. 5:10, 17）、分号后无空格（1 Cor. 6:17;2 Cor. 4:7）。
+  // 同章多节（Rom. 5:10, 17）、分号后无空格（1 Cor. 6:17;2 Cor. 4:7）、
+  // 破折号后省略书卷（—12:1; 15:6; chs. 17—18）、章级引用（ch. 20）、
+  // 跨章节范围（28:1-35:12）、v./vv. 节引用（—vv. 6-9）。
+  // 省略书卷时由调用方传入的中文上下文（wrapEnRefs 第二参数）补全。
 
   /** 英文书卷变体 → 中文缩写（66 卷；长名/短名/数字前缀变体） */
   var BOOK_MAP = {
@@ -211,10 +214,10 @@
     'Neh': '尼', 'Nehemiah': '尼',
     'Esth': '斯', 'Esther': '斯',
     'Job': '伯',
-    'Psa': '诗', 'Psalm': '诗', 'Psalms': '诗',
+    'Psa': '诗', 'Psalm': '诗', 'Psalms': '诗', 'Ps': '诗',
     'Prov': '箴', 'Proverbs': '箴',
     'Eccl': '传', 'Ecclesiastes': '传',
-    'Song of Songs': '歌',
+    'Song of Songs': '歌', 'Song of Solomon': '歌', 'S. S.': '歌',
     'Isa': '赛', 'Isaiah': '赛',
     'Jer': '耶', 'Jeremiah': '耶',
     'Lam': '哀', 'Lamentations': '哀',
@@ -232,9 +235,9 @@
     'Zech': '亚', 'Zechariah': '亚',
     'Mal': '玛', 'Malachi': '玛',
     'Matt': '太', 'Matthew': '太',
-    'Mark': '可',
-    'Luke': '路',
-    'John': '约',
+    'Mark': '可', 'Mk': '可',
+    'Luke': '路', 'Lk': '路',
+    'John': '约', 'Jn': '约',
     'Acts': '徒',
     'Rom': '罗', 'Romans': '罗',
     '1 Cor': '林前', '2 Cor': '林后', '1 Corinthians': '林前', '2 Corinthians': '林后',
@@ -254,6 +257,29 @@
     'Rev': '启', 'Revelation': '启'
   };
 
+  /** 书卷键归一：去点、空格归一、大写（"S. S." → "S S"，"2Thes." → "2 THES"） */
+  function _bookKey(s) {
+    return (s || '').replace(/\./g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  }
+
+  /** 归一后的英文别名 → 中文缩写 */
+  var BOOK_NORM = (function () {
+    var map = {};
+    for (var k in BOOK_MAP) {
+      if (Object.prototype.hasOwnProperty.call(BOOK_MAP, k)) map[_bookKey(k)] = BOOK_MAP[k];
+    }
+    return map;
+  })();
+
+  /** 中文缩写集合（用于识别调用方传入的中文上下文） */
+  var CN_BOOKS = (function () {
+    var map = {};
+    for (var k in BOOK_MAP) {
+      if (Object.prototype.hasOwnProperty.call(BOOK_MAP, k)) map[BOOK_MAP[k]] = true;
+    }
+    return map;
+  })();
+
   /** 书名交替模式：长名优先（避免 Rev 抢先 Revelation），词间空格弹性（匹配 2Thes/2 Cor） */
   var _bookAlt = (function () {
     var names = Object.keys(BOOK_MAP);
@@ -268,78 +294,184 @@
   }
 
   // 书卷 token：交替 + 可选点尾（Matt / Matt. / 2 Cor / 2Thes.）
-  var BOOK_TOKEN = '(?:' + _bookAlt + ')\\.?';
+  var BOOK_TOKEN = '(?:\\b(?:' + _bookAlt + '))\\.?';
+  // 范围连接符：1-3 / 1—3 / 1 through 3
+  var RANGE_SEP = '(?:\\s*[-–—]\\s*|\\s+through\\s+)';
   // 节：v / v-v，可带 a/b 后缀（后缀捕获后丢弃——bible-text.json 无字母后缀键）
-  var V_PART = '\\d{1,3}(?:[ab])?(?:\\s*[-–]\\s*\\d{1,3}(?:[ab])?)?';
-  var CV_PART = '\\d{1,3}:' + V_PART;          // 章:节(-节)
-  var BV_PART = BOOK_TOKEN + '\\s*' + CV_PART; // 书 章:节(-节)
+  var V_PART = '\\d{1,3}(?:[ab])?(?:' + RANGE_SEP + '\\d{1,3}(?:[ab])?)?';
+  // 章：c / c-c（站内跨章范围用半角连字符输出）
+  var CH_PART = '\\d{1,3}(?:' + RANGE_SEP + '\\d{1,3})?';
+  // 章:节，可续接同章节范围（1:19-21）或跨章节范围（28:1-35:12）
+  var CV_PART = '\\d{1,3}:\\d{1,3}(?:[ab])?'
+    + '(?:' + RANGE_SEP + '(?:\\d{1,3}:\\d{1,3}|\\d{1,3})(?:[ab])?)?';
+  // ch. 5 / chs. 17—18 / chapter 37 / chapters 3—4
+  var CHS_PART = '(?:\\b[Cc]hs?\\.|\\b[Cc]hapters?\\b\\.?)\\s*' + CH_PART;
+  // 脚注圈号（①⑴ 等）可能夹在书卷与章号之间，识别时跳过
+  var FN_MARK = '[\\u2460-\\u247d]?';
+  var BV_PART = BOOK_TOKEN + '\\s*(?:' + FN_MARK + '\\s*)?(?:' + CV_PART + '|' + CH_PART + ')';
+  // verse 1 / verses 1-3（正文叙述式节引用）
+  var V_WORD_PART = '\\bverses?\\b\\.?\\s*' + V_PART;
 
-  // 完整引用序列：书 章:节 开头，后接「, 节」「; 章:节」「; 书 章:节」等延续；
-  // 或 v./vv. 开头（书卷+章继承自上文最近一次完整引用，见 _parseEnSeq）。
-  // \b 排除词中 v.（conniv. 5:3）；尾随 (?!\.?\d) 排除「v. 2.0」版本号类非引用
+  // 完整引用序列：书 章:节 开头，后接「, 节」「; 章:节」「; 书 章:节」等延续
+  // （分隔符兼容英文列举的「and」，如「Galatians 3 and 4」「; and 15:4-5」）；
+  // 或 chs./chapter 章 / v./verse 节 开头（书卷/章继承自上下文，见 _parseEnSeq）。
+  // 无书卷的「章:节」也可作为起点，但 wrapEnRefs 会要求它位于破折号或左括号之后，
+  // 避免正文里的时刻/比例（如 "at 10:30"）被误识别。
   var REF_SEQ_RE = new RegExp(
-    '(?:' + BV_PART + '|\\bv{1,2}\\.\\s*' + V_PART + '(?!\\.?\\d))'
-    + '(?:\\s*[,;]\\s*(?:' + BV_PART + '|' + CV_PART + '|' + V_PART + '))*',
+    '(?:' + BV_PART + '|' + CHS_PART + '|' + V_WORD_PART
+    + '|\\bv{1,2}\\.\\s*' + V_PART + '(?!\\.?\\d)|' + CV_PART + ')'
+    + '(?:(?:\\s*[,;]\\s*(?:and\\s+|cf\\.\\s*)?|\\s+and\\s+|\\s+cf\\.\\s*)'
+    + '(?:' + BV_PART + '|' + CV_PART + '|' + V_PART + '|' + CHS_PART + '|' + CH_PART + '))*',
     'g'
   );
 
-  // 序列内逐段解析：按 [,;] 切段后段首锚定（避免正则滑窗把「空格+数字前缀书名」拆散）
-  var PART_RE = new RegExp(
-    '^\\s*(' + BOOK_TOKEN + ')?\\s*(\\d{1,3})(?:[ab])?(?::(\\d{1,3})(?:[ab])?(?:\\s*[-–]\\s*(\\d{1,3})(?:[ab])?)?)?\\s*$'
+  // 单段解析（段首锚定，避免正则滑窗把「空格+数字前缀书名」拆散）
+  // 组：1 书名 2 章 3 节 4 终点章 5 终点节 6 同章节范围终点
+  var BV_RE = new RegExp(
+    '^\\s*(' + BOOK_TOKEN + ')?\\s*(?:' + FN_MARK + '\\s*)?(\\d{1,3}):(\\d{1,3})(?:[ab])?'
+    + '(?:' + RANGE_SEP + '(?:(\\d{1,3}):(\\d{1,3})|(\\d{1,3}))(?:[ab])?)?\\s*$'
   );
+  var BCH_RE = new RegExp(
+    '^\\s*(' + BOOK_TOKEN + ')?\\s*(\\d{1,3})(?:' + RANGE_SEP + '(\\d{1,3}))?\\s*$'
+  );
+  var V_RE = new RegExp('^\\s*v{1,2}\\.\\s*(\\d{1,3})(?:[ab])?(?:' + RANGE_SEP + '(\\d{1,3})(?:[ab])?)?\\s*$');
+  var V_WORD_RE = new RegExp('^\\s*verses?\\b\\.?\\s*(\\d{1,3})(?:[ab])?(?:' + RANGE_SEP + '(\\d{1,3})(?:[ab])?)?\\s*$', 'i');
+  var CHS_RE = new RegExp('^\\s*(?:chs?\\.|chapters?\\.?)\\s*(\\d{1,3})(?:' + RANGE_SEP + '(\\d{1,3}))?\\s*$', 'i');
 
   /** 书名原文（含点/无空格数字前缀 2Thes）→ 中文缩写 */
   function _normBook(raw) {
-    var key = raw.replace(/\./g, '').replace(/\s+/g, ' ').trim();
-    key = key.replace(/^([1-3])(?=[A-Z])/, '$1 '); // 2Thes → 2 Thes
-    return BOOK_MAP[key] || '';
+    if (!raw) return '';
+    var key = _bookKey(raw).replace(/^([1-3])(?=[A-Z])/, '$1 ');
+    return BOOK_NORM[key] || '';
   }
 
-  /** v./vv. 模块级继承状态：最近一次「书卷+章」完整引用（跨块持久，resetEnRefContext 清空） */
+  /** 单章书卷：书卷后的裸数字是节号（Jude 24 → 犹1:24） */
+  var SINGLE_BOOK = { '俄': 1, '门': 1, '犹': 1, '约贰': 1, '约叁': 1 };
+
+  /** v./vv. 等无书卷引用的上下文：最近一次「书卷+章」完整引用 */
   var _ctxBook = '', _ctxCh = '';
 
-  /** 解析一个引用序列字符串 → 中文引用数组（按 [,;] 切段，书卷/章续接继承）
-   *  v./vv. 段用模块级继承状态（最近一次完整引用的书卷+章，跨块持久）；
-   *  解析失败（状态不全）时返回空数组，调用方不动原文。 */
+  /**
+   * 用调用方传入的中文上下文（如章节读经「创二八13，…」或归一值「创22:0」）
+   * 初始化书卷/章；取第一段书卷，与 ref-detector 的上下文语义一致。
+   */
+  function _seedCtx(ctx) {
+    if (!ctx) return;
+    var book = '', ch = '';
+    var first = String(ctx).split(/[，,;；]/)[0].trim();
+    if (!first) { _ctxBook = ''; _ctxCh = ''; return; }
+    var m = /^([^\d:：]+?)\s*(\d+)(?::(\d+))?/.exec(first);
+    if (m && CN_BOOKS[m[1]]) { book = m[1]; ch = m[2]; }
+    if (!book && m) {
+      var nb = _normBook(m[1]);
+      if (nb) { book = nb; ch = m[2]; }
+    }
+    // 中文数字章（创二八13）交给 ref-detector 归一后再取书卷
+    if (!book && win.CXRef && win.CXRef.scanCtx) {
+      var v = win.CXRef.scanCtx(first, '');
+      var m2 = v && /^([^\d:：]+?)(\d+)(?::(\d+))?/.exec(v);
+      if (m2 && CN_BOOKS[m2[1]]) { book = m2[1]; ch = m2[2]; }
+    }
+    // 传入上下文但无法解析时清空，避免沿用上一章/上一块的上下文
+    _ctxBook = book;
+    _ctxCh = ch;
+  }
+
+  /** 章级引用展开为逐章 :0（与中文 ref-detector 的「十七～十八」输出一致） */
+  function _pushChapters(refs, book, c1, c2) {
+    var a = parseInt(c1, 10) || 0;
+    var b = parseInt(c2 || c1, 10) || 0;
+    if (!a || b < a) return b || a;
+    for (var c = a; c <= b && c - a < 60; c++) refs.push(book + c + ':0');
+    return b;
+  }
+
+  /** 解析一个引用序列字符串 → 中文引用数组（按 [,;]、and、cf. 切段，书卷/章续接继承）
+   *  无书卷段继承序列内或上下文（_ctxBook/_ctxCh）的书卷；
+   *  chs. 展开为逐章 :0，跨章节范围输出「书c1:v1-c2:v2」。
+   *  解析失败的段跳过，不影响同序列其他引用。 */
   function _parseEnSeq(seq) {
     var refs = [];
-    var book = '', ch = '';
-    var parts = seq.split(/[,;]/);
+    var book = _ctxBook || '';
+    var ch = _ctxCh || '';
+    var chapterMode = false;
+    var parts = seq.split(/\s*(?:[,;]|\band\b|\bcf\.?)\s*/i);
     for (var i = 0; i < parts.length; i++) {
-      var seg = parts[i];
-      var vm = /^\s*v{1,2}\.\s*(\d{1,3})(?:[ab])?(?:\s*[-–]\s*(\d{1,3})(?:[ab])?)?\s*$/.exec(seg);
+      var seg = parts[i].trim();
+      if (!seg) continue;
+
+      // v. 6 / vv. 6-9 / verse 6 / verses 6-9：书卷+章取上下文
+      var vm = V_RE.exec(seg) || V_WORD_RE.exec(seg);
       if (vm) {
-        // v./vv. 段：书卷+章取自模块级继承状态（「最近」的完整引用）；状态不全则放弃
-        if (!_ctxBook || !_ctxCh) return [];
-        book = _ctxBook; ch = _ctxCh; // 同步局部变量，供序列内后续延续段（纯节号/章:节）继承
-        refs.push(_ctxBook + _ctxCh + ':' + vm[1] + (vm[2] ? '-' + vm[2] : ''));
+        if (!book || !ch) continue;
+        refs.push(book + ch + ':' + (+vm[1]) + (vm[2] ? '-' + (+vm[2]) : ''));
+        chapterMode = false;
         continue;
       }
-      var m = PART_RE.exec(seg);
-      if (!m) {
-        // 裸节号范围（PART_RE 仅在 章:节-节 内支持范围）：书卷+章继承
-        var vr = /^\s*(\d{1,3})(?:[ab])?(?:\s*[-–]\s*(\d{1,3})(?:[ab])?)?\s*$/.exec(seg);
-        if (vr && book && ch) {
-          refs.push(book + ch + ':' + vr[1] + (vr[2] ? '-' + vr[2] : ''));
+
+      // ch. 5 / chs. 17—18
+      var cm = CHS_RE.exec(seg);
+      if (cm) {
+        if (!book) continue;
+        ch = String(_pushChapters(refs, book, cm[1], cm[2]));
+        chapterMode = true;
+        _ctxBook = book; _ctxCh = ch;
+        continue;
+      }
+
+      // 书 章:节 / 章:节（可续接节范围或跨章节范围）
+      var bm = BV_RE.exec(seg);
+      if (bm) {
+        if (bm[1]) {
+          var nb = _normBook(bm[1]);
+          if (!nb) continue;
+          book = nb;
+        }
+        if (!book) continue;
+        var c1 = String(parseInt(bm[2], 10));
+        var v1 = String(parseInt(bm[3], 10));
+        if (bm[4] !== undefined) {
+          refs.push(book + c1 + ':' + v1 + '-' + (+bm[4]) + ':' + (+bm[5]));
+          ch = String(parseInt(bm[4], 10));
+        } else if (bm[6] !== undefined) {
+          refs.push(book + c1 + ':' + v1 + '-' + (+bm[6]));
+          ch = c1;
+        } else {
+          refs.push(book + c1 + ':' + v1);
+          ch = c1;
+        }
+        chapterMode = false;
+        _ctxBook = book; _ctxCh = ch;
+        continue;
+      }
+
+      // 书 章 / 章（含范围）；无书卷时按上下文判断是章还是节
+      var hm = BCH_RE.exec(seg);
+      if (hm) {
+        if (hm[1]) {
+          var nb2 = _normBook(hm[1]);
+          if (!nb2) continue;
+          book = nb2;
+        }
+        if (!book) continue;
+        if (SINGLE_BOOK[book]) {
+          // 书后裸数字是节号（Jude 24 / Philem. 7, 12）
+          refs.push(book + '1:' + (+hm[2]) + (hm[3] ? '-' + (+hm[3]) : ''));
+          ch = '1';
+          chapterMode = false;
+          _ctxBook = book; _ctxCh = ch;
+          continue;
+        }
+        if (hm[1] || chapterMode) {
+          ch = String(_pushChapters(refs, book, hm[2], hm[3]));
+          chapterMode = true;
+          _ctxBook = book; _ctxCh = ch;
+        } else {
+          if (!ch) continue;
+          refs.push(book + ch + ':' + (+hm[2]) + (hm[3] ? '-' + (+hm[3]) : ''));
+          chapterMode = false;
         }
         continue;
-      }
-      var haveBook = false;
-      if (m[1]) {
-        var nb = _normBook(m[1]);
-        if (nb) { book = nb; haveBook = true; }
-      } else if (book) {
-        haveBook = true; // 延续段继承序列内书卷
-      }
-      if (m[3] !== undefined) {
-        if (!haveBook) return []; // 无书卷的章:节（异常数据）→ 整段放弃，不污染状态
-        // 章:节 形式（含范围）：刷新模块级继承状态（v./vv. 继承「最近」引用）
-        _ctxBook = book; _ctxCh = m[2];
-        ch = m[2];
-        refs.push(book + ch + ':' + m[3] + (m[4] ? '-' + m[4] : ''));
-      } else if (book && ch) {
-        // 纯节号：继承书卷 + 章
-        refs.push(book + ch + ':' + m[2]);
       }
     }
     return refs;
@@ -359,19 +491,36 @@
     _ctxCh = '';
   }
 
+  /** 无书卷「章:节」起点允许的位置：破折号后、左括号后（如「(4:10)」） */
+  function _refStartAllowed(text, idx) {
+    var j = idx - 1;
+    while (j >= 0 && /\s/.test(text.charAt(j))) j--;
+    if (j < 0) return false; // 文首不自动识别，避免段落开头数字误判
+    var c = text.charAt(j);
+    return c === '—' || c === '–' || c === '(' || c === '（';
+  }
+
   /**
    * 英文文本 → HTML：英文经文引用包裹为 <span class="scripture-ref" data-refs="中文引用">
+   * ctx（可选）：中文上下文（章节读经串或归一值「创22」），用于补全破折号后省略的书卷。
    * 未匹配部分原样 HTML 转义；refs 以逗号拼接（消费端按逗号分词展开）
    */
-  function wrapEnRefs(text) {
+  function wrapEnRefs(text, ctx) {
     if (!text) return '';
+    _seedCtx(ctx);
     var out = '';
     var last = 0;
     REF_SEQ_RE.lastIndex = 0;
     var m;
     while ((m = REF_SEQ_RE.exec(text)) !== null) {
+      // 无书卷的「章:节」起点只在破折号/左括号后生效（防正文时刻/比例误识别；
+      // 数字前缀书名如「1 Thes. 1:1」不算，需保留）
+      if (/^\d{1,3}:\d/.test(m[0]) && !_refStartAllowed(text, m.index)) {
+        REF_SEQ_RE.lastIndex = m.index + 1;
+        continue;
+      }
       var refs = _parseEnSeq(m[0]);
-      if (!refs.length || !refs[0]) continue; // 防御：解析失败不动原文
+      if (!refs.length) continue; // 防御：解析失败不动原文
       out += _escHtml(text.slice(last, m.index));
       out += '<span class="scripture-ref" data-refs="' + _escAttr(refs.join(',')) + '">'
         + _escHtml(m[0]) + '</span>';

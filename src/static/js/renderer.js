@@ -64,8 +64,11 @@
   }
 
   // 英文段包装：英文引用转中文标准引用（data-refs），无 CXBilingual 时退化为纯转义
-  function wrapEn(text) {
-    return (win.CXBilingual && win.CXBilingual.wrapEnRefs) ? win.CXBilingual.wrapEnRefs(text) : escText(text);
+  // ctx：中文上下文（如「创12:1」），用于补全破折号后省略书卷的引用
+  function wrapEn(text, ctx) {
+    return (win.CXBilingual && win.CXBilingual.wrapEnRefs)
+      ? win.CXBilingual.wrapEnRefs(text, ctx)
+      : escText(text);
   }
 
   // 英中对照块：EN 主位（en 在前 cn 在后）。tag 默认 div；h2 等只能含 phrasing
@@ -448,6 +451,9 @@
       var newCtx = win.CXRef.scanCtx(sec.ctx_scripture, box.val);
       if (newCtx) box.val = newCtx;
     }
+    // 英文引用补全书卷所需的上下文：取中文标题扫描前的「最近一次引用」，
+    // 使「—12:1」「—vv. 1-14」等省略书卷的引用与中文同级引用指向同一处。
+    var enCtx = box.val;
     var sectionId = idPrefix + (parentId ? (parentId + '-' + sec.level) : sec.level);
     var hasChildren = sec.children && sec.children.length > 0;
     var lvCls = outlineLevelClass(sec.level);
@@ -469,9 +475,9 @@
       if (hasChildren) {
         enTitleHtml = '<span class="outline-lvl-toggle' + (defaultCollapsed ? '' : ' expanded') +
           '" data-toggle-for="' + escAttr(subId) + '" onclick="toggleSection(\'' + escAttr(subId) + '\')">' +
-          escText(enPair.level || '') + '</span>\u3000' + wrapEn(enPair.title);
+          escText(enPair.level || '') + '</span>\u3000' + wrapEn(enPair.title, enCtx);
       } else {
-        enTitleHtml = escText(enPair.level ? enPair.level + '\u3000' : '') + wrapEn(enPair.title);
+        enTitleHtml = escText(enPair.level ? enPair.level + '\u3000' : '') + wrapEn(enPair.title, enCtx);
       }
       titleHtml = pairHtml(enTitleHtml, titleHtml);
     }
@@ -486,7 +492,7 @@
         var cnContentHtml = wrapRefs(sec.content[ci], box.val);
         var enContent = enPair && enPair.content && enPair.content[ci];
         html += '<div class="outline-content-text">' +
-          (enContent ? pairHtml(wrapEn(enContent), cnContentHtml) : cnContentHtml) + '</div>';
+          (enContent ? pairHtml(wrapEn(enContent, box.val), cnContentHtml) : cnContentHtml) + '</div>';
         scanCtxBox(sec.content[ci], box);
       }
       html += '</div>';
@@ -891,7 +897,7 @@
           var mfCn = '<p class="content-text">' + wrapRefs(mf[mfi], mfBox.val) + '</p>';
           var mfEnItem = mfEn && mfEn[mfi];
           feedingHtml += mfEnItem
-            ? pairHtml('<p class="content-text">' + wrapEn(mfEnItem) + '</p>', mfCn)
+            ? pairHtml('<p class="content-text">' + wrapEn(mfEnItem, mfBox.val) + '</p>', mfCn)
             : mfCn;
           scanCtxBox(mf[mfi], mfBox);
         }
@@ -908,7 +914,7 @@
           var mrCn = '<p class="content-text">' + wrapRefs(mr[mri], mrBox.val) + '</p>';
           var mrEnItem = mrEn && mrEn[mri];
           readingHtml += mrEnItem
-            ? pairHtml('<p class="content-text">' + wrapEn(mrEnItem) + '</p>', mrCn)
+            ? pairHtml('<p class="content-text">' + wrapEn(mrEnItem, mrBox.val) + '</p>', mrCn)
             : mrCn;
           scanCtxBox(mr[mri], mrBox);
         }
