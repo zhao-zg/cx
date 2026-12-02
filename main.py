@@ -1891,7 +1891,7 @@ def main():
     # 初始化经文字典（仅用于跨章节「从略」还原，不持久化到磁盘）
     bible_dict = BibleDict()
 
-    # 通过 SQL/CG.db 生成圣经数据 JSON 到 output/data/，确保 process_batch 能读到用于过滤
+    # 通过 zh_rcv.db 生成圣经数据 JSON 到 output/data/，确保 process_batch 能读到用于过滤
     _output_dir_early = config.get('output_dir', 'output')
     _data_dir_early = os.path.join(_output_dir_early, 'data')
     os.makedirs(_data_dir_early, exist_ok=True)
@@ -1901,7 +1901,7 @@ def main():
         print(f"✗ 未找到圣经 SQL 导出脚本: {_exporter}")
         return 1
 
-    print("\n正在从 CG.db 生成圣经数据 JSON ...")
+    print("\n正在从 zh_rcv.db 生成圣经数据 JSON ...")
     _cmd = [sys.executable, _exporter, '--out-dir', _data_dir_early, '--normalize-xrefs']
     _ret = subprocess.run(_cmd)
     if _ret.returncode != 0:
@@ -1909,7 +1909,8 @@ def main():
         return 1
 
     # 压缩 JSON（去缩进）减少打包体积
-    for _df in ['bible-text.json', 'bible-notes.json', 'bible-xrefs.json']:
+    for _df in ['bible-text.json', 'bible-notes.json', 'bible-xrefs.json', 'bible-refs.json',
+                'bible-text-en.json', 'bible-books-en.json']:
         _dst = os.path.join(_data_dir_early, _df)
         if os.path.exists(_dst):
             with open(_dst, 'r', encoding='utf-8') as _rf:

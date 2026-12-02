@@ -937,6 +937,12 @@
         if (rank > 0) {
           title = title.replace(/\u2500引用经文$/, '');
           var node = { level: level, title: title, content: [], children: [] };
+          // 与 parseOutlineFromHtml 一致：从紧跟的 <aside> 脚注提取首个经文引用作为 ctx_scripture。
+          // 晨兴大纲段落同样带脚注（如「…称无为有」者—四17：」的脚注首个引用为 罗4:17），
+          // 没有它时渲染层只能用章首「读经」串（如 创二八13…）作初始上下文，
+          // 相对引用「四17」会被误解析成创世记 4:17 而非罗马书 4:17。
+          var ctxScripture = _extractCtxFromFootnote(p);
+          if (ctxScripture) node.ctx_scripture = ctxScripture;
           while (stack.length && stack[stack.length - 1].rank >= rank) stack.pop();
           if (stack.length) stack[stack.length - 1].node.children.push(node);
           else outlineNodes.push(node);

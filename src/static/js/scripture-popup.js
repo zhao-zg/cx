@@ -1,4 +1,4 @@
-﻿/**
+/**
  * scripture-popup.js
  * ==================
  * 功能：
@@ -7,18 +7,34 @@
  *  3. 弹框内 {N} 注脚号 → 展开注解（fn-ref）
  *  4. 弹框内 [a] 串珠号 → 展开对应串珠经文列表（xref-ref）
  *  5. 导航栈（返回按钮）
- *  6. 三文件懒加载：bible-text.json / bible-notes.json / bible-xrefs.json
+ *  6. 四文件懒加载：bible-text.json / bible-notes.json / bible-xrefs.json
+ *     / bible-refs.json（注解/串珠预解析引用，来自 bible 项目 zh_rcv.db
+ *     的 footnote_link 正版可点区间与串珠权威引用）
+ *  7. 英文模式经文路由：纯英文模式（CXBilingual 'en'）下，弹窗引用的
+ *     经文文本优先取 en_rcv.db 导出的 bible-text-en.json（逐键回退中文），
+ *     引用标签「创1:1」转「Gen 1:1」（bible-books-en.json）；
+ *     中文/英中对照模式不加载英文数据、行为不变。
+ *
+ * 本版以 bible 项目（G:\project\github\bible）的 scripture-popup.js 为基座，
+ * 回植 cx 项目独有的数据管线：三 JSON 独立懒加载、训练补充经文合并
+ * （scriptures-data.json / 本地导入）、整章展开专用 CX_BIBLE_TEXT_DATA。
+ * 注解内经文引用优先用导出期预解析区间渲染（renderNoteWithSpans），
+ * 数据缺失时回退 wrapRefs(lockBook) 运行时推断；串珠优先用权威引用/
+ * 结构化区间/注解指针三路数据，回退引用串展开。
  *
  * 全局变量（fetch 后手动赋值）：
- *   CX_SCRIPTURES_DATA   （bible-text.json）
+ *   CX_SCRIPTURES_DATA   （bible-text.json + 训练补充合并）
+ *   CX_BIBLE_TEXT_DATA   （bible-text.json 原始全本，供整章展开）
  *   CX_BIBLE_NOTES       （bible-notes.json）
  *   CX_BIBLE_XREFS       （bible-xrefs.json）
+ *   CX_BIBLE_NOTE_REFS / XREF_REFS / XREF_RANGES / XREF_POINTERS /
+ *   BOOK_INDEX（bible-refs.json）
  */
 (function () {
   'use strict';
 
-  /* ── 书卷/数字匹配（支持阿拉伯与中文数字） ── */
-  var REF_BOOK_RE = '[创出利民申书士得撒王代拉尼斯伯诗箴传歌赛耶哀结但何珥摩俄拿弥鸿哈番该亚雅玛太可路约徒罗林加弗腓西帖提门多彼犹启来][后前上下壹贰叁参]?';
+  /* ── 书卷/数字匹配（支持阿拉伯与中文数字；含繁体书卷字，繁体文档引用亦可识别） ── */
+  var REF_BOOK_RE = '[创創出利民申书書士得撒王代拉尼斯伯诗詩箴传傳歌赛賽耶哀结結但何珥摩俄拿弥彌鸿鴻哈番该該亚亞雅玛瑪太可路约約徒罗羅林加弗腓西帖提门門多彼犹猶启啟来來][后後前上下壹贰貳叁参參]?';
   /* 只有一章的书卷（犹、俄、门、约贰/约叁），引用时可省略章号 */
   var SINGLE_CHAPTER_BOOKS = { '犹':1, '俄':1, '门':1, '约贰':1, '约叁':1, '约二':1, '约三':1 };
   var REF_NUM_RE = '[0-9一二三四五六七八九十百零〇○]+';
@@ -119,6 +135,12 @@
     var tail = bt ? bt.tail : ref;
     if (!book) return ref;
 
+    /* 导出引用串的跨章/半节范围会重复终点书名；归一成下游可展开的同书范围。 */
+    var crossBook = tail.match(new RegExp('^(\\d+:\\d+[上中下]?)-(' + REF_BOOK_RE + ')(\\d+:\\d+[上中下]?)$'));
+    if (crossBook && crossBook[2] === book) {
+      return book + crossBook[1] + '-' + crossBook[3];
+    }
+
     var m1 = tail.match(new RegExp('^(' + REF_NUM_RE + '):(' + REF_NUM_RE + '(?:-' + REF_NUM_RE + ')?)([上中下]?)$'));
     if (m1) {
       var ch = normalizeNumToken(m1[1]);
@@ -175,6 +197,30 @@
       }
     }
 
+    /* 整章范围：士六-八 → 士6-士8（章级范围，expandRefToken 展开为整章经节）
+     * 单章引用：士六 → 士6:0（:0 前缀触发 expandRefToken 的整章展开） */
+    var m5 = tail.match(new RegExp('^(' + REF_NUM_RE + ')(?:-(' + REF_NUM_RE + '))?$'));
+    if (m5) {
+      var c5a = normalizeNumToken(m5[1]);
+      if (!c5a) return ref;
+      if (m5[2] !== undefined) {
+        var c5b = normalizeNumToken(m5[2]);
+        if (!c5b) return ref;
+        return book + c5a + '-' + book + c5b;
+      }
+      return book + c5a + ':0';
+    }
+
+    /* 跨书章范围：撒上十六-撒下二四 → 撒上16-撒下24 */
+    var m6 = tail.match(new RegExp('^(' + REF_NUM_RE + ')-(' + REF_BOOK_RE + ')(' + REF_NUM_RE + ')$'));
+    if (m6) {
+      var c6a = normalizeNumToken(m6[1]);
+      var b6 = m6[2];
+      var c6b = normalizeNumToken(m6[3]);
+      if (!c6a || !c6b) return ref;
+      return book + c6a + '-' + b6 + c6b;
+    }
+
     return ref;
   }
 
@@ -210,36 +256,71 @@
     var nr = normalizeRef(ref);
     if (!nr) return [];
 
-    // 跨章范围：book c1:v1-c2:v2（如 启10:1-11:13）
-    // 展开为区间内所有已收录经节（含上/中/下半节键）
-    var mrCross = nr.match(new RegExp('^(' + REF_BOOK_RE + ')(\\d+):(\\d+)-(\\d+):(\\d+)$'));
+    // 跨章范围：book c1:v1-c2:v2（如 启10:1-11:13、创1:2下-2:3）
+    // 展开为区间内所有已收录经节（含上/中/下半节键）；
+    // 端点节带上/中/下修饰时按半节边界收窄（如「一2下～二3」从 创1:2下 起、「三4～十一43上」到 创11:43上 止）；
+    // 若端点节未分上下半（无对应半节键），保留整节不收窄
+    var mrCross = nr.match(new RegExp('^(' + REF_BOOK_RE + ')(\\d+):(\\d+)([上中下]?)-(\\d+):(\\d+)([上中下]?)$'));
     if (mrCross) {
       var bC = mrCross[1];
       var c1C = parseInt(mrCross[2], 10), v1C = parseInt(mrCross[3], 10);
-      var c2C = parseInt(mrCross[4], 10), v2C = parseInt(mrCross[5], 10);
+      var c2C = parseInt(mrCross[5], 10), v2C = parseInt(mrCross[6], 10);
+      var m1C = mrCross[4] || '', m2C = mrCross[7] || '';
       if (!isNaN(c1C) && !isNaN(v1C) && !isNaN(c2C) && !isNaN(v2C)
           && (c2C > c1C || (c2C === c1C && v2C >= v1C))) {
         var _rank = { '': 0, '上': 1, '中': 2, '下': 3 };
+        var _keyReC = new RegExp('^' + bC + '(\\d+):(\\d+)([上中下]?)$');
         var arrC = Object.keys(bibleDict || {})
           .filter(function (k) {
             if (k.slice(-2) === ':0') return false;
-            var m = k.match(new RegExp('^' + bC + '(\\d+):(\\d+)([上中下]?)$'));
+            var m = k.match(_keyReC);
             if (!m) return false;
             var kc = parseInt(m[1], 10), kv = parseInt(m[2], 10);
             if (kc < c1C || kc > c2C) return false;
             if (kc === c1C && kv < v1C) return false;
             if (kc === c2C && kv > v2C) return false;
             return true;
-          })
-          .sort(function (a, b) {
-            var ma = a.match(new RegExp('^' + bC + '(\\d+):(\\d+)([上中下]?)$'));
-            var mb = b.match(new RegExp('^' + bC + '(\\d+):(\\d+)([上中下]?)$'));
-            var ca = parseInt(ma[1], 10), va = parseInt(ma[2], 10), sa = ma[3] || '';
-            var cb = parseInt(mb[1], 10), vb = parseInt(mb[2], 10), sb = mb[3] || '';
-            if (ca !== cb) return ca - cb;
-            if (va !== vb) return va - vb;
-            return (_rank[sa] || 0) - (_rank[sb] || 0);
           });
+        // 起点半节修饰：过滤边界前的半节（如「一2下」排除 创1:2上）
+        // 仅当边界节存在满足条件的键时才过滤，避免未分半的整节被整段丢弃
+        if (m1C) {
+          var _startKept = arrC.filter(function (k) {
+            var m = k.match(_keyReC);
+            return parseInt(m[1], 10) === c1C && parseInt(m[2], 10) === v1C
+              && (_rank[m[3] || ''] || 0) >= (_rank[m1C] || 0);
+          });
+          if (_startKept.length) {
+            arrC = arrC.filter(function (k) {
+              var m = k.match(_keyReC);
+              return !(parseInt(m[1], 10) === c1C && parseInt(m[2], 10) === v1C
+                && (_rank[m[3] || ''] || 0) < (_rank[m1C] || 0));
+            });
+          }
+        }
+        // 终点半节修饰：过滤边界后的半节（如「十一43上」排除 创11:43下）
+        if (m2C) {
+          var _endKept = arrC.filter(function (k) {
+            var m = k.match(_keyReC);
+            return parseInt(m[1], 10) === c2C && parseInt(m[2], 10) === v2C
+              && (_rank[m[3] || ''] || 0) <= (_rank[m2C] || 0);
+          });
+          if (_endKept.length) {
+            arrC = arrC.filter(function (k) {
+              var m = k.match(_keyReC);
+              return !(parseInt(m[1], 10) === c2C && parseInt(m[2], 10) === v2C
+                && (_rank[m[3] || ''] || 0) > (_rank[m2C] || 0));
+            });
+          }
+        }
+        arrC.sort(function (a, b) {
+          var ma = a.match(_keyReC);
+          var mb = b.match(_keyReC);
+          var ca = parseInt(ma[1], 10), va = parseInt(ma[2], 10), sa = ma[3] || '';
+          var cb = parseInt(mb[1], 10), vb = parseInt(mb[2], 10), sb = mb[3] || '';
+          if (ca !== cb) return ca - cb;
+          if (va !== vb) return va - vb;
+          return (_rank[sa] || 0) - (_rank[sb] || 0);
+        });
         if (arrC.length) return arrC;
       }
       return [bC + c1C + ':' + v1C, bC + c2C + ':' + v2C];
@@ -263,17 +344,305 @@
       return chKeys.length ? chKeys : [nr];
     }
 
+/* 章级范围：同书 士6-士8 / 跨书 撒上16-撒下24（整章范围串珠）
+     * 展开为范围内所有已收录经节（整章语义） */
+    var mrChap = nr.match(new RegExp('^(' + REF_BOOK_RE + ')(\\d+)-(' + REF_BOOK_RE + ')(\\d+)$'));
+    if (mrChap) {
+      var b1C = mrChap[1], c1C = parseInt(mrChap[2], 10);
+      var b2C = mrChap[3], c2C = parseInt(mrChap[4], 10);
+      if (!isNaN(c1C) && !isNaN(c2C)) {
+        var _rankC = { '': 0, '上': 1, '中': 2, '下': 3 };
+        var _chapKeyRe = new RegExp('^(' + REF_BOOK_RE + ')(\\d+):(\\d+)([上中下]?)$');
+        var allKeysC = Object.keys(bibleDict || {});
+
+        /* 同书章范围：士6-士8 → 士6 全章 .. 士8 全章 */
+        if (b1C === b2C) {
+          var arrChap = allKeysC
+            .filter(function (k) {
+              if (k.slice(-2) === ':0') return false;
+              var m = k.match(_chapKeyRe);
+              if (!m) return false;
+              var kc = parseInt(m[2], 10);
+              return m[1] === b1C && kc >= c1C && kc <= c2C;
+            })
+            .sort(function (a, b) {
+              var ma = a.match(_chapKeyRe), mb = b.match(_chapKeyRe);
+              var ca = parseInt(ma[2], 10), va = parseInt(ma[3], 10), sa = ma[4] || '';
+              var cb = parseInt(mb[2], 10), vb = parseInt(mb[3], 10), sb = mb[4] || '';
+              if (ca !== cb) return ca - cb;
+              if (va !== vb) return va - vb;
+              return (_rankC[sa] || 0) - (_rankC[sb] || 0);
+            });
+          return arrChap.length ? arrChap : [b1C + c1C + ':0', b1C + c2C + ':0'];
+        }
+
+        /* 跨书章范围：撒上16-撒下24 → 按对象键插入序（书卷顺序）取 b1C..b2C 区间 */
+        var startIdx = -1, endIdx = -1;
+        allKeysC.forEach(function (k, _i) {
+          if (k.slice(-2) === ':0') return;
+          var m = k.match(_chapKeyRe);
+          if (!m) return;
+          if (m[1] === b1C && startIdx === -1) startIdx = _i;
+          if (m[1] === b2C) endIdx = _i; /* 持续更新到终点书最后一个键 */
+        });
+        if (startIdx !== -1 && endIdx !== -1 && startIdx <= endIdx) {
+          var arrCrossC = allKeysC.slice(startIdx, endIdx + 1)
+            .filter(function (k) {
+              var m = k.match(_chapKeyRe);
+              if (!m || k.slice(-2) === ':0') return false;
+              var kc = parseInt(m[2], 10);
+              if (m[1] === b1C) return kc >= c1C;
+              if (m[1] === b2C) return kc <= c2C;
+              return true;
+            });
+          if (arrCrossC.length) return arrCrossC;
+        }
+        return [b1C + c1C + ':0', b2C + c2C + ':0'];
+      }
+    }
+
     var mr = nr.match(new RegExp('^(' + REF_BOOK_RE + ')(\\d+):(\\d+)-(\\d+)([上中下]?)$'));
-    if (mr && !mr[5]) {
+    if (mr) {
       var book = mr[1], ch = parseInt(mr[2], 10), v1 = parseInt(mr[3], 10), v2 = parseInt(mr[4], 10);
+      var sfx = mr[5] || '';
       if (!isNaN(ch) && !isNaN(v1) && !isNaN(v2) && v2 >= v1) {
         var arr = [];
-        for (var i = v1; i <= v2; i++) arr.push(book + ch + ':' + i);
+        for (var i = v1; i < v2; i++) arr.push(book + ch + ':' + i);
+        if (!sfx) {
+          arr.push(book + ch + ':' + v2);
+        } else {
+          /* 末节带半节修饰（如「腓1:19-21上」）：末节只取到该半节为止；
+             该节若未分半（只有整节键），退回整节，避免「未收录」 */
+          var _rk = { '': 0, '上': 1, '中': 2, '下': 3 };
+          var _eRe = new RegExp('^' + book + ch + ':' + v2 + '([上中下]?)$');
+          var endKeys = Object.keys(bibleDict || {}).filter(function (k) {
+            var m = k.match(_eRe);
+            return m && (_rk[m[1] || ''] || 0) <= (_rk[sfx] || 0);
+          }).sort(function (a, b) {
+            var ma = a.match(_eRe), mb = b.match(_eRe);
+            return (_rk[ma[1] || ''] || 0) - (_rk[mb[1] || ''] || 0);
+          });
+          arr = arr.concat(endKeys.length ? endKeys : [book + ch + ':' + v2]);
+        }
         return arr;
       }
     }
 
     return [nr];
+  }
+
+  /* ── 结构化区间检索（对齐权威 App 的「书/章/节」三元组模型）──────────
+     refs[].x / bead.xr 为 [b1,c1,v1,u1,b2,c2,v2,u2] 整型区间：
+       v=0 表示章边界（起点=章首，终点=章末）
+       u=0 不限、1 上、2 下（沿用 content.flag）
+     位置键 = book*1e6 + chapter*1e3 + verse，整章/跨章/跨卷由同一段比较覆盖。 */
+
+  /* ── 数据集（cx 项目仅简体主版本，数据直接取自 window.CX_* 全局） ── */
+  function _ds() {
+    return {
+      text: window.CX_SCRIPTURES_DATA || null,
+      notes: window.CX_BIBLE_NOTES || null,
+      xrefs: window.CX_BIBLE_XREFS || null,
+      noteRefs: window.CX_BIBLE_NOTE_REFS || null,
+      xrefRefs: window.CX_BIBLE_XREF_REFS || null,
+      xrefRanges: window.CX_BIBLE_XREF_RANGES || null,
+      xrefPointers: window.CX_BIBLE_XREF_POINTERS || null,
+      bookIndex: window.CX_BOOK_INDEX || null
+    };
+  }
+
+  var _verseIndexes = {};
+
+  function _unitRank(u) {
+    if (u === 1) return 1;   /* 上 */
+    if (u === 3) return 2;   /* 中 */
+    if (u === 2) return 3;   /* 下 */
+    return 0;                /* 整节 */
+  }
+
+  function _posKey(b, c, v) {
+    return b * 1000000 + c * 1000 + (v || 0);
+  }
+
+  function buildVerseIndex() {
+    if (_verseIndexes['zh-rcv']) return _verseIndexes['zh-rcv'];
+    var dict = _ds().text || {};
+    var map = _ds().bookIndex || {};
+    var list = [];
+    Object.keys(dict).forEach(function (k) {
+      var m = /^([^\d:]+)(\d+):(\d+)([上中下]?)$/.exec(k);
+      if (!m) return;
+      var bi = map[m[1]];
+      if (!bi) return;
+      var u = m[4] === '上' ? 1 : (m[4] === '下' ? 2 : (m[4] === '中' ? 3 : 0));
+      list.push({ k: k, p: _posKey(bi, parseInt(m[2], 10), parseInt(m[3], 10)), u: u, v: parseInt(m[3], 10) });
+    });
+    list.sort(function (a, b) { return a.p - b.p || a.u - b.u; });
+    _verseIndexes['zh-rcv'] = list;
+    return list;
+  }
+
+  /* 变长区间解码：字符串 "b,c;b,c,v;b,c,v1,b2,c2,v2" → 区间对象
+       [b,c] 仅章标题（诗篇篇题）
+       [b,c,v] 单节 · [b,c,v,u] 单节+半节
+       [b,c,v1,b2,c2,v2] 区间 · [b1,c1,v1,u1,b2,c2,v2,u2] 带半节的区间 */
+  function _decodeRange(r) {
+    var n = Array.isArray(r) ? r : String(r || '').split(',').map(Number);
+    if (!n.length || isNaN(n[0])) return null;
+    if (n.length === 2) {
+      return { b1: n[0], c1: n[1], v1: 0, u1: 0, b2: n[0], c2: n[1], v2: 0, u2: 0, titleOnly: true };
+    }
+    if (n.length === 3) {
+      return { b1: n[0], c1: n[1], v1: n[2], u1: 0, b2: n[0], c2: n[1], v2: n[2], u2: 0 };
+    }
+    if (n.length === 4) {
+      return { b1: n[0], c1: n[1], v1: n[2], u1: n[3], b2: n[0], c2: n[1], v2: n[2], u2: n[3] };
+    }
+    if (n.length === 6) {
+      return { b1: n[0], c1: n[1], v1: n[2], u1: 0, b2: n[3], c2: n[4], v2: n[5], u2: 0 };
+    }
+    if (n.length === 8) {
+      return { b1: n[0], c1: n[1], v1: n[2], u1: n[3], b2: n[4], c2: n[5], v2: n[6], u2: n[7] };
+    }
+    return null;
+  }
+
+  /* 解析 data-x / x / xr：支持紧凑字符串（区间用 ; 分隔）与数组 */
+  function parseRanges(raw) {
+    if (!raw) return null;
+    var parts;
+    if (Array.isArray(raw)) parts = raw;
+    else parts = String(raw).split(';');
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i] === '' || parts[i] === null) continue;
+      out.push(parts[i]);
+    }
+    return out.length ? out : null;
+  }
+
+  /* 解析注解指针：字符串 "b,c,v,num,para;..."（或数组） */
+  function parseNotes(raw) {
+    if (!raw) return null;
+    var parts = Array.isArray(raw) ? raw : String(raw).split(';');
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      out.push(parts[i]);
+    }
+    return out.length ? out : null;
+  }
+
+  /* 书号 → 缩写（由 bookIndex 反推） */
+  var _acrByBook = {};
+  function bookAcr(b) {
+    var cache = _acrByBook;
+    if (!cache._built) {
+      var map = _ds().bookIndex || {};
+      Object.keys(map).forEach(function (acr) { cache[map[acr]] = acr; });
+      cache._built = true;
+    }
+    return cache[b] || '';
+  }
+
+  /* 渲染注解指针（把被引注解的正文接在经文列表之后） */
+  function renderNotePointers(notes) {
+    notes = parseNotes(notes);
+    if (!notes) return '';
+    var html = '';
+    notes.forEach(function (item) {
+      var n = String(item).split(',').map(Number);
+      if (n.length < 4) return;
+      var key = bookAcr(n[0]) + n[1] + ':' + n[2];
+      var num = n[3];
+      var ds = _ds();
+      var text = ((ds.notes || {})[key] || [])[num - 1];
+      var label = key + ' 注' + num;
+      if (!text) {
+        html += '<div class="scripture-popup-verse scripture-popup-verse--missing" data-vkey="'
+          + esc(key) + '"><span class="scripture-popup-ref">' + esc(label)
+          + '</span><span class="scripture-popup-text">（未找到注解）</span></div>';
+        return;
+      }
+      var spans = ((ds.noteRefs || {})[key] || {})[String(num)] || null;
+      html += '<div class="scripture-popup-verse scripture-popup-verse--note" data-vkey="'
+        + esc(key) + '"><span class="scripture-popup-ref">' + esc(label)
+        + '</span><span class="scripture-popup-text">' + renderNoteText(text, key, spans)
+        + '</span></div>';
+    });
+    return html;
+  }
+
+  /* 把整型区间展开成经文键数组（如 ['腓1:19','腓1:20','腓1:21上']） */
+  function expandRanges(ranges) {
+    ranges = parseRanges(ranges);
+    if (!ranges || !ranges.length) return [];
+    var idx = buildVerseIndex();
+    if (!idx.length) return [];
+
+    function lowerBound(p) {
+      var lo = 0, hi = idx.length;
+      while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (idx[mid].p < p) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    }
+    function upperBound(p) {
+      var lo = 0, hi = idx.length;
+      while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if (idx[mid].p <= p) lo = mid + 1; else hi = mid;
+      }
+      return lo;
+    }
+
+    var out = [], seen = {};
+    ranges.forEach(function (r) {
+      var f = _decodeRange(r);
+      if (!f) return;
+      var v1 = f.v1, u1 = f.u1, v2 = f.v2, u2 = f.u2;
+      var lo = _posKey(f.b1, f.c1, v1 || 0);
+      var hi = _posKey(f.b2, f.c2, v2 || 999);
+      if (hi < lo) return;
+      var start = lowerBound(lo), end = upperBound(hi);
+      var picked = [];
+      for (var i = start; i < end; i++) {
+        var it = idx[i];
+        /* :0 是诗篇篇题行：「标题」引用只取它；普通区间与正版的
+           BETWEEN 起点=第1节 一致——不带起始章的篇题，区间中途各篇的篇题照常列出 */
+        if (f.titleOnly ? it.v !== 0 : (it.v === 0 && it.p === lo)) continue;
+        picked.push(it);
+      }
+
+      /* 起点/终点半节修饰：仅当该节确实存在更靠后的半节行时才裁剪，
+         否则（该节未分上/下）保留整节，避免"未收录" */
+      if (v1 && u1) {
+        var has1 = picked.some(function (it) {
+          return it.p === lo && _unitRank(it.u) >= _unitRank(u1);
+        });
+        if (has1) {
+          picked = picked.filter(function (it) {
+            return !(it.p === lo && _unitRank(it.u) < _unitRank(u1));
+          });
+        }
+      }
+      if (v2 && u2) {
+        var has2 = picked.some(function (it) {
+          return it.p === hi && _unitRank(it.u) <= _unitRank(u2);
+        });
+        if (has2) {
+          picked = picked.filter(function (it) {
+            return !(it.p === hi && _unitRank(it.u) > _unitRank(u2));
+          });
+        }
+      }
+
+      picked.forEach(function (it) {
+        if (!seen[it.k]) { seen[it.k] = 1; out.push(it.k); }
+      });
+    });
+    return out.length ? out : null;   /* null → 调用方回退到引用串展开 */
   }
 
   /* ── 根路径 ── */
@@ -292,7 +661,9 @@
   var _loadingText  = false, _cbText  = [];
   var _loadingNotes = false, _cbNotes = [];
   var _loadingXrefs = false, _cbXrefs = [];
+  var _loadingRefs  = false, _cbRefs  = [];
   var _bibleLoaded = false;          /* bible-text.json 是否已加载 */
+  var _refsLoaded = false;           /* bible-refs.json 是否已尝试加载（404 也算） */
   var _suppLoadedForPath = null;     /* 上次加载 scriptures-data.json 对应的 CX_TRAINING_PATH */
 
   function ensureBibleText(cb) {
@@ -325,6 +696,7 @@
           : Object.assign({}, base);
         _suppLoadedForPath = tp;
         _loadingText = false;
+        _verseIndexes = {};   /* 训练数据变化后重建位置索引 */
         var cbs = _cbText.slice(); _cbText = [];
         cbs.forEach(function (f) { f(); });
       }
@@ -389,15 +761,84 @@
     });
   }
 
-  /* ═══════════════════════════ DOM 结构 ═══════════════════════════ */
+  /* bible-refs.json：注解/串珠的预解析引用（注解内可点区间、串珠权威引用、
+     结构化区间、注解指针、书卷索引）。加载失败（旧数据无此文件）时
+     _refsLoaded 仍置 true，各渲染路径自动回退旧逻辑。 */
+  function ensureBibleRefs(cb) {
+    if (_refsLoaded) { cb(); return; }
+    _cbRefs.push(cb);
+    if (_loadingRefs) return;
+    _loadingRefs = true;
+    loadJSON(getRootPath() + 'data/bible-refs.json', function (data) {
+      if (data) {
+        window.CX_BIBLE_NOTE_REFS = data.noteRefs || null;
+        window.CX_BIBLE_XREF_REFS = data.xrefRefs || null;
+        window.CX_BIBLE_XREF_RANGES = data.xrefRanges || null;
+        window.CX_BIBLE_XREF_POINTERS = data.xrefPointers || null;
+        window.CX_BOOK_INDEX = data.bookIndex || null;
+        _verseIndexes = {};   /* 数据变化后重建位置索引 */
+      }
+      _refsLoaded = true;
+      _loadingRefs = false;
+      var cbs = _cbRefs.slice(); _cbRefs = [];
+      cbs.forEach(function (f) { f(); });
+    });
+  }
+
+  /* ── 英文恢复本经文（en_rcv.db 导出，键空间与中文一致）──
+     纯英文模式（CXBilingual 'en'）下，弹窗经文文本优先英文、逐键回退中文；
+     引用标签「创1:1」转「Gen 1:1」。中文/英中对照模式不加载、零开销。 */
+  var _loadingTextEn = false, _cbTextEn = [];
+  var _textEnLoaded = false;   /* 已尝试加载（404 也算完成，静默回退中文） */
+
+  function _enWanted() {
+    return !!(window.CXBilingual && window.CXBilingual.isEnMode && window.CXBilingual.isEnMode());
+  }
+  function _enMode() {
+    return _enWanted() && !!window.CX_BIBLE_TEXT_EN;
+  }
+
+  function ensureBibleTextEn(cb) {
+    if (!_enWanted() || _textEnLoaded) { cb(); return; }
+    _cbTextEn.push(cb);
+    if (_loadingTextEn) return;
+    _loadingTextEn = true;
+    loadJSON(getRootPath() + 'data/bible-text-en.json', function (data) {
+      if (data) window.CX_BIBLE_TEXT_EN = data;
+      loadJSON(getRootPath() + 'data/bible-books-en.json', function (books) {
+        if (books) window.CX_BIBLE_BOOKS_EN = books;
+        _textEnLoaded = true;
+        _loadingTextEn = false;
+        var cbs = _cbTextEn.slice(); _cbTextEn = [];
+        cbs.forEach(function (f) { f(); });
+      });
+    });
+  }
+
+  /* 引用标签英文化：「创1:1」→「Gen 1:1」；「诗22:0T/诗22:0」→「Ps 22 title」；
+     半节后缀丢弃（英文无半节划分，数字为准） */
+  function _refLabel(ref) {
+    if (!_enMode() || !window.CX_BIBLE_BOOKS_EN) return ref;
+    var m = ref.match(new RegExp('^(' + REF_BOOK_RE + ')'));
+    if (m && window.CX_BIBLE_BOOKS_EN[m[1]]) {
+      var en = window.CX_BIBLE_BOOKS_EN[m[1]];
+      var tail = ref.slice(m[1].length);
+      if (tail.slice(-3) === ':0T') return en + ' ' + tail.slice(0, -3) + ' title';
+      if (tail.slice(-2) === ':0') return en + ' ' + tail.slice(0, -2) + ' title';
+      return en + ' ' + tail.replace(/[上中下]/g, '');
+    }
+    return ref;
+  }
+
+  /* ═══════════════════════════ DOM 结构（复用 cx-dialog-mask / cx-dialog 体系）═══════════════════════════ */
   function createModal() {
     var overlay = document.createElement('div');
     overlay.id = 'scripture-popup-overlay';
-    overlay.className = 'scripture-popup-overlay';
+    overlay.className = 'cx-dialog-mask scripture-popup-overlay';
     overlay.setAttribute('aria-hidden', 'true');
 
     var box = document.createElement('div');
-    box.className = 'scripture-popup';
+    box.className = 'cx-dialog scripture-popup';
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
 
@@ -434,13 +875,34 @@
     overlay.appendChild(box);
     document.body.appendChild(overlay);
 
-    /* 点遮罩空白：优先走 history.back()，让 backStack 决定行为（回退 navStack 层或关闭弹框） */
+    var _popupLastTap = 0;
+
+    /* 点遮罩空白：内部有导航层则 history.back()（让 backStack 回退一帧），否则直接关闭弹框 */
     overlay.addEventListener('click', function (e) {
-      if (e.target === overlay) { e.stopPropagation(); try { history.back(); } catch(e) {} }
+      if (e.target === overlay) {
+        e.preventDefault(); e.stopPropagation();
+        var now = Date.now();
+        if (now - _popupLastTap < 350) return;
+        _popupLastTap = now;
+        if (navStack.length > 1) {
+          try { history.back(); } catch(err) {}
+        } else {
+          closeModal();
+        }
+      }
     });
 
-    /* 防滚动穿透 + 触摸点遮罩关闭（mobile touchend → history.back） */
-    window.CX.lockOverlayScroll(overlay, function() { try { history.back(); } catch(e) {} });
+    /* 防滚动穿透 + 触摸点遮罩关闭（同上逻辑：有内部层 → history.back，否则 → closeModal） */
+    window.CX.lockOverlayScroll(overlay, function() {
+      var now = Date.now();
+      if (now - _popupLastTap < 350) return;
+      _popupLastTap = now;
+      if (navStack.length > 1) {
+        try { history.back(); } catch(err) {}
+      } else {
+        closeModal();
+      }
+    });
 
     return { overlay: overlay, title: title, body: body, backBtn: backBtn };
   }
@@ -453,6 +915,9 @@
 
   /* ═══════════════════════════ 导航栈 ═══════════════════════════ */
   var navStack = [];
+  // 每层 navPush 对应 1 条 backStack 记录，用数组保存所有函数引用
+  // 避免单变量被覆盖导致前 N-1 个引用丢失
+  var _navBackStackFns = [];
 
   /* ── makeScriptureStep: 弹 1 层，每层 navPush 各自对应 1 条 backStack 记录 ── */
   function makeScriptureStep() {
@@ -480,20 +945,28 @@
     }
     navStack.push(frame);
     renderFrame(frame);
-    window.CX.backStack.push(makeScriptureStep());
+    var fn = makeScriptureStep();
+    _navBackStackFns.push(fn);
+    window.CX.backStack.push(fn);
   }
 
-  /* navBack（← 按钮）: 弹 1 层 + 同步消耗对应的 backStack 记录 */
+  /* navBack（← 按钮）: 弹 1 层 + 静默移除对应的 backStack 记录 */
   function navBack() {
     if (navStack.length <= 1) { closeModal(); return; }
     navStack.pop();
     renderFrame(navStack[navStack.length - 1]);
-    window.CX.backStack.pop(); // 跳过 fn 回调，仅消耗 history
+    // 静默移除最近一个 backStack 条目，避免 history.back() 与路由竞态
+    var fn = _navBackStackFns.length > 0 ? _navBackStackFns.pop() : null;
+    if (fn && window.CX.backStack.remove) {
+      window.CX.backStack.remove(fn);
+    } else {
+      window.CX.backStack.pop();
+    }
   }
 
   /* ═══════════════════════════ 渲染经文帧 ═══════════════════════════ */
   /*
-   * frame = { type:'verses', refs:'创1:1,创1:2', label:'...' }
+   * frame = { type:'verses', refs:'创1:1,创1:2', label:'...', ranges?, notes? }
    *       | { type:'footnote', verseKey:'创1:1', num:'1' }
    *       | { type:'xrefs', verseKey:'创1:1', letter:'a' }
    */
@@ -503,62 +976,102 @@
 
     if (frame.type === 'verses') {
       m.title.textContent = frame.label || (frame.refs || '').replace(/,/g, '、');
-      if (window.CX_BIBLE_TEXT_READY) {
+      var renderVersesFn = function () {
         /* 数据已缓存（预加载），直接渲染，避免 loading→内容 双重 innerHTML 导致闪屏 */
-        m.body.innerHTML = renderVerseList(frame.refs, frame.verseKey || '');
+        m.body.innerHTML = renderVerseList(frame.refs, frame.verseKey || '', frame.ranges, frame.notes);
         m.body.scrollTop = frame._scrollTop || 0;
+      };
+      /* 带 ranges/notes 的帧需要 refs 数据；refs 未就绪时等加载完成（失败自动回退引用串）；
+         英文模式还需英文经文就绪（否则回退中文渲染，切模式后重开即英文） */
+      var needRefs = !!(frame.ranges && frame.ranges.length) || !!(frame.notes && frame.notes.length);
+      var needEn = _enWanted() && !_textEnLoaded;
+      if (window.CX_BIBLE_TEXT_READY && (!needRefs || _refsLoaded) && !needEn) {
+        renderVersesFn();
       } else {
         m.body.innerHTML = '<div class="scripture-popup-loading">加载中…</div>';
-        ensureBibleText(function () {
-          m.body.innerHTML = renderVerseList(frame.refs, frame.verseKey || '');
-          m.body.scrollTop = frame._scrollTop || 0;
-        });
+        ensureBibleText(function () { ensureBibleRefs(function () { ensureBibleTextEn(renderVersesFn); }); });
       }
     } else if (frame.type === 'footnote') {
       m.title.textContent = frame.verseKey + ' 注' + frame.num;
-      if (window.CX_BIBLE_NOTES_READY) {
-        var noteArr = (window.CX_BIBLE_NOTES || {})[frame.verseKey] || [];
+      var renderFn = function () {
+        var noteArr = (_ds().notes || {})[baseKey(frame.verseKey)] || [];
         var text = noteArr[parseInt(frame.num, 10) - 1] || '（未找到注解）';
-        m.body.innerHTML = '<div class="scripture-popup-fn-body">' + renderNoteText(text, frame.verseKey) + '</div>';
+        m.body.innerHTML = renderFootnoteBody(text, frame.verseKey, frame.num);
+        bindCopyButton(m.body, text);
         m.body.scrollTop = frame._scrollTop || 0;
+      };
+      if (window.CX_BIBLE_NOTES_READY && _refsLoaded) {
+        renderFn();
       } else {
         m.body.innerHTML = '<div class="scripture-popup-loading">加载中…</div>';
-        ensureBibleNotes(function () {
-          var noteArr2 = (window.CX_BIBLE_NOTES || {})[frame.verseKey] || [];
-          var text2 = noteArr2[parseInt(frame.num, 10) - 1] || '（未找到注解）';
-          m.body.innerHTML = '<div class="scripture-popup-fn-body">' + renderNoteText(text2, frame.verseKey) + '</div>';
-          m.body.scrollTop = frame._scrollTop || 0;
-        });
+        ensureBibleNotes(function () { ensureBibleRefs(renderFn); });
       }
     } else if (frame.type === 'xrefs') {
       m.title.textContent = frame.verseKey + ' 串' + frame.letter;
-      if (window.CX_BIBLE_XREFS_READY && window.CX_BIBLE_TEXT_READY) {
-        var xrefMap = (window.CX_BIBLE_XREFS || {})[frame.verseKey] || {};
-        var refs = xrefMap[frame.letter] || '';
-        if (refs) {
-          m.body.innerHTML = renderVerseList(refs, frame.verseKey || '');
+      var renderXrefsFn = function () {
+        var ds = _ds();
+        var xrefMap = (ds.xrefs || {})[baseKey(frame.verseKey)] || {};
+        var _xr = (ds.xrefRefs || {})[baseKey(frame.verseKey)] || {};
+        var _xrr = (ds.xrefRanges || {})[baseKey(frame.verseKey)] || {};
+        var _xrn = (ds.xrefPointers || {})[baseKey(frame.verseKey)] || {};
+        var refs = _xr[frame.letter] || xrefMap[frame.letter] || '';
+        var refRanges = _xrr[frame.letter] || null;
+        var refNotes = _xrn[frame.letter] || null;
+        if (refs || refRanges || refNotes) {
+          m.body.innerHTML = renderVerseList(refs, frame.verseKey || '', refRanges, refNotes);
           m.body.scrollTop = frame._scrollTop || 0;
         } else {
           m.body.innerHTML = '<div class="scripture-popup-empty">（未找到串珠）</div>';
           m.body.scrollTop = 0;
         }
+      };
+      var needEnX = _enWanted() && !_textEnLoaded;
+      if (window.CX_BIBLE_XREFS_READY && window.CX_BIBLE_TEXT_READY && _refsLoaded && !needEnX) {
+        renderXrefsFn();
       } else {
         m.body.innerHTML = '<div class="scripture-popup-loading">加载中…</div>';
         ensureBibleXrefs(function () {
-          var xrefMap2 = (window.CX_BIBLE_XREFS || {})[frame.verseKey] || {};
-          var refs2 = xrefMap2[frame.letter] || '';
-          if (refs2) {
-            ensureBibleText(function () {
-              m.body.innerHTML = renderVerseList(refs2, frame.verseKey || '');
-              m.body.scrollTop = frame._scrollTop || 0;
-            });
-          } else {
-            m.body.innerHTML = '<div class="scripture-popup-empty">（未找到串珠）</div>';
-            m.body.scrollTop = 0;
-          }
+          ensureBibleText(function () {
+            ensureBibleRefs(function () { ensureBibleTextEn(renderXrefsFn); });
+          });
         });
       }
     }
+  }
+
+  /* 渲染注解内容 + 复制按钮 */
+  function renderFootnoteBody(text, verseKey, num) {
+    var noteRefs = null;
+    if (num !== undefined && num !== null) {
+      var m = (_ds().noteRefs || {})[baseKey(verseKey)];
+      if (m) noteRefs = m[String(num)] || m[parseInt(num, 10)] || null;
+    }
+    return '<div class="scripture-popup-fn-body">' + renderNoteText(text, verseKey, noteRefs) + '</div>'
+      + '<button class="scripture-popup-copy-btn" data-copy-text="' + esc(text) + '">复制注解</button>';
+  }
+
+  /* 绑定复制按钮事件 */
+  function bindCopyButton(container, text) {
+    var btn = container.querySelector('.scripture-popup-copy-btn');
+    if (!btn) return;
+    btn.addEventListener('click', function() {
+      var raw = btn.getAttribute('data-copy-text') || text;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(raw).then(function() {
+          btn.textContent = '已复制';
+          setTimeout(function() { btn.textContent = '复制注解'; }, 1500);
+        });
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = raw;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        btn.textContent = '已复制';
+        setTimeout(function() { btn.textContent = '复制注解'; }, 1500);
+      }
+    });
   }
 
   /* 剥除上/下后缀，得到完整节键（用于查找注解/串珠） */
@@ -566,15 +1079,25 @@
     return ref.replace(/[上中下]$/, '');
   }
 
-  /* 渲染经文列表（支持 {N} → fn-ref, [a] → xref-ref） */
-  function renderVerseList(refs, contextRef) {
-    var dict = window.CX_SCRIPTURES_DATA || {};
+  /* 渲染经文列表（支持 {N} → fn-ref, [a] → xref-ref）；
+     显示文本取自训练混合数据（训练覆盖优先），整章/区间展开只从
+     全本 bible-text.json（CX_BIBLE_TEXT_DATA）取节列表；
+     英文模式下经文文本优先取英文数据集（逐键回退中文），标签转英文显示 */
+  function renderVerseList(refs, contextRef, ranges, notes) {
+    var dict = _ds().text || {};
+    var enDict = _enMode() ? window.CX_BIBLE_TEXT_EN : null;   /* 英文优先，回退中文 */
     /* 整章展开只从全本圣经 bible-text.json 里取节列表 */
     var bibleDict = window.CX_BIBLE_TEXT_DATA || dict;
     var contextBook = getBookFromRef(contextRef || '');
-    /* 展开整章/区间引用，并规范化中文写法 */
-    var refArr = parseAndExpandRefs(refs, bibleDict, contextBook);
-    if (!refArr.length) return '<div class="scripture-popup-empty">暂无经文</div>';
+    /* 优先用结构化区间检索；区间不可用/为空时回退到引用串展开 */
+    var refArr = (ranges && ranges.length) ? expandRanges(ranges) : null;
+    if (!refArr || !refArr.length) {
+      refArr = (refs && refs.trim()) ? parseAndExpandRefs(refs, bibleDict, contextBook) : [];
+    }
+    var noteHtml = renderNotePointers(notes);
+    if (!refArr.length) {
+      return noteHtml || '<div class="scripture-popup-empty">暂无经文</div>';
+    }
     return refArr.map(function (ref) {
       ref = ref.trim();
       if (!ref) return '';
@@ -585,29 +1108,31 @@
       if (nr.slice(-3) === ':0T') {
         var titleKey = nr.slice(0, -1); /* 诗22:0T → 诗22:0 */
         var titleLabel = titleKey.replace(/:0$/, ':标题'); /* 诗22:0 → 诗22:标题 */
-        var titleRaw = dict[titleKey] || '';
+        var titleRaw = (enDict ? (enDict[titleKey] || '') : '') || dict[titleKey] || '';
         if (titleRaw) {
           return '<div class="scripture-popup-verse" data-vkey="' + esc(titleKey) + '">'
-            + '<span class="scripture-popup-ref">' + esc(titleLabel) + '</span>'
+            + '<span class="scripture-popup-ref">' + esc(_refLabel(nr)) + '</span>'
             + '<span class="scripture-popup-text">' + renderVerseText(titleRaw, titleKey) + '</span>'
             + '</div>';
         }
         return '<div class="scripture-popup-verse scripture-popup-verse--missing">'
-          + '<span class="scripture-popup-ref">' + esc(titleLabel) + '</span>'
+          + '<span class="scripture-popup-ref">' + esc(_refLabel(nr)) + '</span>'
           + '<span class="scripture-popup-text">（未收录标题）</span></div>';
       }
-      var raw = dict[nr] || (bk !== nr ? dict[bk] : '');
+      var raw = '';
+      if (enDict) raw = enDict[nr] || (bk !== nr ? enDict[bk] : '');
+      if (!raw) raw = dict[nr] || (bk !== nr ? dict[bk] : '');
       /* :0 整章引用首位标题行，同样用普通经节样式渲染 */
       if (raw && nr.slice(-2) === ':0') {
         var titleLabel0 = bk.replace(/:0$/, ':标题'); /* 诗22:0 → 诗22:标题 */
         return '<div class="scripture-popup-verse" data-vkey="' + esc(bk) + '">'
-          + '<span class="scripture-popup-ref">' + esc(titleLabel0) + '</span>'
+          + '<span class="scripture-popup-ref">' + esc(_refLabel(nr)) + '</span>'
           + '<span class="scripture-popup-text">' + renderVerseText(raw, bk) + '</span>'
           + '</div>';
       }
       if (raw) {
         return '<div class="scripture-popup-verse" data-vkey="' + esc(bk) + '">'
-          + '<span class="scripture-popup-ref">' + esc(ref) + '</span>'
+          + '<span class="scripture-popup-ref">' + esc(_refLabel(ref)) + '</span>'
           + '<span class="scripture-popup-text">' + renderVerseText(raw, bk) + '</span>'
           + '</div>';
       }
@@ -629,10 +1154,10 @@
         }
       }
       return '<div class="scripture-popup-verse scripture-popup-verse--missing">'
-        + '<span class="scripture-popup-ref">' + esc(ref) + '</span>'
+        + '<span class="scripture-popup-ref">' + esc(_refLabel(ref)) + '</span>'
         + '<span class="scripture-popup-text">（未收录）</span>'
         + '</div>';
-    }).join('');
+    }).join('') + noteHtml;
   }
 
   /* 把 {N} 转为注脚上标，[a] 转为串珠上标 */
@@ -649,12 +1174,70 @@
     return text;
   }
 
+  /* 用导出期预解析的区间（footnote_link）渲染注解：
+     区间由权威数据给出，不再依赖运行时正则推断，边界精确、无散文误报。
+     返回 null 表示数据不可用，调用方回退到 wrapRefs。 */
+  function renderNoteWithSpans(text, spans) {
+    if (!text || !spans || !spans.length) return null;
+    var len = text.length;
+    var list = [];
+    spans.forEach(function (r) {
+      if (!r || (!r.r && !r.x && !r.n)) return;   /* 纯注解指针的 span 没有 r */
+      var s = parseInt(r.s, 10), e = parseInt(r.e, 10);
+      if (isNaN(s) || isNaN(e)) return;
+      if (s < 0 || e > len || e <= s) return;
+      list.push({ s: s, e: e, r: String(r.r || ''), x: r.x || null, n: r.n || null });
+    });
+    if (!list.length) return null;
+    list.sort(function (a, b) { return a.s - b.s; });
+    /* 去掉重叠（保留靠前者），避免嵌套 span */
+    var clean = [], lastEnd = -1;
+    list.forEach(function (r) {
+      if (r.s >= lastEnd) { clean.push(r); lastEnd = r.e; }
+    });
+
+    function renderRange(a, b) {
+      var html = '', cur = a;
+      clean.forEach(function (r) {
+        if (r.e <= a || r.s >= b) return;
+        var s = Math.max(r.s, a), e = Math.min(r.e, b);
+        if (s > cur) html += esc(text.slice(cur, s)).replace(/\n/g, '<br>');
+        html += '<span class="scripture-ref" data-refs="' + esc(r.r) + '"'
+          + (r.x ? ' data-x="' + esc(String(r.x)) + '"' : '')
+          + (r.n ? ' data-n="' + esc(String(r.n)) + '"' : '') + '>'
+          + esc(text.slice(s, e)).replace(/\n/g, '<br>') + '</span>';
+        cur = e;
+      });
+      if (cur < b) html += esc(text.slice(cur, b)).replace(/\n/g, '<br>');
+      return html;
+    }
+
+    /* 按 ˍ 切段，保证与既有注解段落样式一致 */
+    var paras = [], start = 0;
+    while (true) {
+      var k = text.indexOf('ˍ', start);
+      if (k < 0) { paras.push([start, len]); break; }
+      paras.push([start, k]);
+      start = k + 1;
+    }
+    if (paras.length === 1) return renderRange(paras[0][0], paras[0][1]);
+    return paras.map(function (p) {
+      return '<p class="fn-para">' + renderRange(p[0], p[1]) + '</p>';
+    }).join('');
+  }
+
   /* 渲染注解文字（内嵌经文引用变为可点击，verseKey 提供书卷上下文） */
   /* ˍ（U+02CD）为注解源数据的分段标记；切分为 <p class="fn-para"> 段落而非 <br>，
      便于 CSS 控制段间距（wrapRefs 不跨 ˍ 包裹 span，split 安全） */
-  function renderNoteText(text, verseKey) {
+  function renderNoteText(text, verseKey, spans) {
+    var bySpans = renderNoteWithSpans(text, spans);
+    if (bySpans !== null) return bySpans;
     var html;
-    if (window.CXRef && window.CXRef.wrapRefs) {
+    /* 数据集带有正版可点区间时，区间之外（含整条没有区间的注解）一律是纯文本——
+       与正版一致，不做运行时猜测；仅旧数据（无区间）才回退到 wrapRefs 推断 */
+    if (_ds().noteRefs) {
+      html = esc(text).replace(/\n/g, '<br>');
+    } else if (window.CXRef && window.CXRef.wrapRefs) {
       html = window.CXRef.wrapRefs(text, verseKey || '', { lockBook: true })
         .replace(/\n/g, '<br>');
     } else {
@@ -682,24 +1265,44 @@
     }
   }
 
+  /* 读取元素上的结构化区间（data-x 为紧凑字符串编码） */
+  function readRanges(el) {
+    if (!el || !el.dataset || !el.dataset.x) return null;
+    return parseRanges(el.dataset.x);
+  }
+
+  /* 读取元素上的注解指针 */
+  function readNotes(el) {
+    if (!el || !el.dataset || !el.dataset.n) return null;
+    return parseNotes(el.dataset.n);
+  }
+
   /* ═══════════════════════════ 弹框开关 ═══════════════════════════ */
-  function openModal(refs, labelText) {
+  function openModal(refs, labelText, ranges, notes) {
     var m = getModal();
     navStack = [];
     m.overlay.classList.add('scripture-popup-overlay--open');
     m.overlay.setAttribute('aria-hidden', 'false');
-    navPush({ type: 'verses', refs: refs, label: labelText || refs.replace(/,/g,'、') });
+    navPush({ type: 'verses', refs: refs, ranges: ranges, notes: notes,
+              label: labelText || (refs || '').replace(/,/g,'、') });
     /* navPush 内部已调用 backStack.push，无需再次 push */
   }
 
   function closeModal() {
     if (!modal) return;
-    /* 有几层就弹几次，清空对应的 history 记录 */
+    /* 有几层就清几次，一次性消耗对应的 history 记录 */
     var n = navStack.length;
     navStack = [];
+    _navBackStackFns = [];
     modal.overlay.classList.remove('scripture-popup-overlay--open');
     modal.overlay.setAttribute('aria-hidden', 'true');
-    for (var i = 0; i < n; i++) window.CX.backStack.pop();
+    if (n > 0 && window.CX && window.CX.backStack) {
+      if (typeof window.CX.backStack.clear === 'function') {
+        window.CX.backStack.clear(n);
+      } else {
+        for (var i = 0; i < n; i++) window.CX.backStack.pop();
+      }
+    }
   }
 
   /* ── ESC 关闭 ── */
@@ -719,7 +1322,7 @@
     var t = e.target;
     while (t && t !== document) {
       if (t.classList && (
-        (t.classList.contains('scripture-ref') && t.dataset && t.dataset.refs) ||
+        (t.classList.contains('scripture-ref') && t.dataset && (t.dataset.refs || t.dataset.x || t.dataset.n)) ||
         t.classList.contains('fn-ref') ||
         t.classList.contains('xref-ref')
       )) return;
@@ -744,15 +1347,19 @@
   document.addEventListener('click', function (e) {
     var t = e.target;
     while (t && t !== document) {
-      /* .scripture-ref[data-refs] → 打开弹框，或若已在弹框内则 navPush 导航 */
-      if (t.classList && t.classList.contains('scripture-ref') && t.dataset && t.dataset.refs) {
+      /* .scripture-ref[data-refs/data-x/data-n] → 打开弹框，或若已在弹框内则 navPush 导航 */
+      if (t.classList && t.classList.contains('scripture-ref') && t.dataset
+          && (t.dataset.refs || t.dataset.x || t.dataset.n)) {
         e.preventDefault(); e.stopPropagation();
+        var _ranges = readRanges(t);
+        var _notes = readNotes(t);
         var overlay = document.getElementById('scripture-popup-overlay');
         var insidePopup = overlay && overlay.contains(t);
         if (insidePopup) {
-          navPush({ type: 'verses', refs: t.dataset.refs, label: t.textContent.trim() });
+          navPush({ type: 'verses', refs: t.dataset.refs || '', ranges: _ranges, notes: _notes,
+                    label: t.textContent.trim() });
         } else {
-          openModal(t.dataset.refs, t.textContent.replace(/^[—─\s]+/,'').trim());
+          openModal(t.dataset.refs || '', t.textContent.replace(/^[—─\s]+/,'').trim(), _ranges, _notes);
         }
         return;
       }
@@ -940,13 +1547,27 @@
     renderScriptureBlocks();
     renderScriptureStaticBlocks();
   }
-  window.CXScripturePopup = { open: openModal, close: closeModal, init: init };
 
-  /* ── 空闲预加载：页面加载后利用空闲时间提前解析三个大文件 ──
-   * 文件已在 PWA/APK 缓存中，无网络开销；
-   * 提前解析后用户首次点击经文时无需等待。
-   * 按优先级依次加载：bible-text → bible-notes → bible-xrefs
-   */
+  /* ── 外部 API：直接打开注解帧 ── */
+  function showFootnote(verseKey, noteSeq) {
+    ensureOpen();
+    navPush({ type: 'footnote', verseKey: verseKey, num: String(noteSeq) });
+  }
+
+  /* ── 外部 API：直接打开串珠帧 ── */
+  function showBead(verseKey, beadSeq) {
+    ensureOpen();
+    navPush({ type: 'xrefs', verseKey: verseKey, letter: beadSeq });
+  }
+
+  window.CXScripturePopup = { open: openModal, close: closeModal, init: init, showFootnote: showFootnote, showBead: showBead };
+
+  /* ── 空闲预加载：页面加载后利用空闲时间提前解析四个数据文件 ──
+    * 文件已在 PWA/APK 缓存中，无网络开销；
+    * 提前解析后用户首次点击经文/注解/串珠时无需等待。
+    * 按优先级依次加载：bible-text → bible-notes → bible-xrefs → bible-refs
+    * →（英文模式）bible-text-en / bible-books-en
+    */
   function idleLoad(fn) {
     if (window.requestIdleCallback) {
       requestIdleCallback(fn, { timeout: 4000 });
@@ -961,7 +1582,13 @@
         idleLoad(function () {
           ensureBibleNotes(function () {
             idleLoad(function () {
-              ensureBibleXrefs(function () {});
+              ensureBibleXrefs(function () {
+                idleLoad(function () {
+                  ensureBibleRefs(function () {
+                    idleLoad(function () { ensureBibleTextEn(function () {}); });
+                  });
+                });
+              });
             });
           });
         });

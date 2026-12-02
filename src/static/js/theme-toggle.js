@@ -219,6 +219,27 @@
         },
         size: function() { return _stack.length; },
         setFallback: function(fn) { this._fallback = fn; },
+        // 移除指定回调，不执行回调本身。
+        // 同时用 replaceState 消耗对应的 cxBack 历史条目：
+        // 将当前条目的 state 从 {cxBack:true} 替换为 null，
+        // 既防止幽灵条目，又不触发 popstate/hashchange（不会导致路由重渲染）。
+        remove: function(fn) {
+            var idx = _stack.lastIndexOf(fn);
+            if (idx >= 0) {
+                _stack.splice(idx, 1);
+                try { history.replaceState(null, ''); } catch(e) {}
+            }
+        },
+        // 批量清理：一次性移除栈顶 count 条回调 + history.go(-count) 回退
+        // 适用于 closeModal 等需要一次清空多层导航的场景
+        // history.go(-n) 只产生 1 个 popstate，设 _skip=1 跳过即可
+        clear: function(count) {
+            var n = Math.min(count || 0, _stack.length);
+            if (n <= 0) return;
+            _stack.splice(-n, n);
+            _skip++;
+            try { history.go(-n); } catch(e) {}
+        },
         // Android Chrome PWA 在 location.hash 赋值后会错误触发 popstate；
         // 路由跳转前调用此方法跳过下一次 popstate，避免误触 fallback。
         skipNext: function() { _skip++; },

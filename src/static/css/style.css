@@ -886,6 +886,9 @@ div.pair-bilingual .pair-en,div.pair-bilingual .pair-en *{text-align:left}
 /* 注解内 ˍ 切分的段落：段间距略大于行距 */
 .scripture-popup-fn-body .fn-para{margin:0 0 0.45em}
 .scripture-popup-fn-body .fn-para:last-child{margin-bottom:0}
+/* 复制注解按钮（移植自 bible 项目） */
+.scripture-popup-copy-btn{display:block;margin:16px auto 0;padding:8px 24px;background:var(--brand);color:#fff;border:none;border-radius:8px;font-size:0.9em;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:opacity .15s}
+.scripture-popup-copy-btn:active{opacity:0.8}
 .scripture-popup-back{width:28px;height:28px;border:none;background:none;cursor:pointer;font-size:16px;color:var(--brand);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-right:4px;-webkit-tap-highlight-color:transparent;padding:0}
 .scripture-popup-back:active{background:var(--surface-alt);border-radius:50%}
 .fn-ref{font-size:.68em;vertical-align:super;line-height:0;color:var(--footnote-ref);font-weight:700;cursor:pointer;padding:0 2px;-webkit-tap-highlight-color:transparent;user-select:none}

@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """
-从 SQLite 数据（.db 文件，或可选 SQL dump）导出三份 JSON：
+从 SQLite 数据（.db 文件，或可选 SQL dump）导出四份 JSON：
 - bible-text.json   经文（带 {注解序号} / [串珠字母] 标记）
 - bible-notes.json  注解
 - bible-xrefs.json  串珠
+- bible-refs.json   注解/串珠的预解析引用（对齐 bible 项目：
+                     footnote_link 正版可点区间、串珠权威引用、
+                     注解指针/结构化区间/书卷索引，供前端精确跳转）
+                     注：noteRanges/notePointers 未导出——其 x/n 值已内嵌在
+                     noteRefs 的区间项里，前端直接消费，单独导出属死重。
 
-默认优先读取 bible-db/CG.db（即主库 main.db）。
+默认读取 resource/bible-db/zh_rcv.db（来自 bible 项目的新版主库，
+含 footnote_link 正版可点区间；旧 CG.db 已废弃删除，zh_rcv 完全覆盖其数据）。
 如需从 SQL dump 导出，请显式传入 --sql-dump。
 输出默认到 output/data-sql/，避免覆盖现有 src/static/data/。
 """
@@ -13,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import re
 import sqlite3
@@ -25,8 +32,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 HERE = Path(__file__).resolve().parent
 DEFAULT_SQL_DUMP: Optional[Path] = None
 DEFAULT_SQLITE_DB_CANDIDATES = [
-    HERE / "bible-db" / "CG.db",
-    HERE / "resource" / "bible-db" / "CG.db",
+    HERE / "resource" / "bible-db" / "zh_rcv.db",
 ]
 DEFAULT_OUT_DIR = HERE / "output" / "data-sql"
 
@@ -386,56 +392,370 @@ def apply_markers(
     return "".join(out)
 
 
-def export_json(conn: sqlite3.Connection, out_dir: Path, normalize_xref: bool) -> None:
-    out_dir.mkdir(parents=True, exist_ok=True)
+# ──────────────────────────── 预解析引用管线（移植自 bible 项目） ────────────────
+# 以下函数与 ref_link_parser.py 协同，产出 bible-refs.json 所需数据：
+# 注解内可点区间（footnote_link）、串珠权威引用、注解指针与结构化区间。
 
-    book_map = load_book_acronym_map(conn)
-    token_map = build_book_token_map(book_map)
+_REGION_CHAPTER_OVERRIDES = {(62, 1, 6, "7、8、9、10、22"): 3}
+_BEAD_POINTER_RE = re.compile(r"^[参见參見]\s*(\d{1,3})([a-z])$")
 
-    # 预取 footnote / bead
+
+def build_region_context(conn: sqlite3.Connection) -> dict:
+    """区间解析要用的两张索引：各节注号表（「X与注」取全部注解）、串珠原文（「见6a」）。"""
+    note_nums: Dict[Tuple[int, int, int], List[int]] = defaultdict(list)
+    for b, ch, sec, seq in conn.execute(
+        "SELECT book_index, chapter, section, seq FROM footnote "
+        "WHERE note IS NOT NULL AND TRIM(note) != '' "
+        "ORDER BY book_index, chapter, section, seq"
+    ):
+        key = (int(b), int(ch), int(sec))
+        if int(seq) not in note_nums[key]:
+            note_nums[key].append(int(seq))
+    beads: Dict[Tuple[int, int, int, str], str] = {}
+    for b, ch, sec, seq, bead in conn.execute(
+        "SELECT book_index, chapter, section, seq, bead FROM bead ORDER BY _id"
+    ):
+        beads.setdefault((int(b), int(ch), int(sec), str(seq)), str(bead or ""))
+    return {"note_nums": note_nums, "note_keys": sorted(note_nums), "beads": beads}
+
+
+def _note_targets(parser, n, ctx: Optional[dict]) -> List[List[int]]:
+    """注解指针 → [[书, 章, 节, 注号, 段号], ...]。
+
+    不带注号的「X注 / X与注」展开为 X 范围内的全部注解（正版 searchRangeFootnote）。
+    """
+    if n.num and not n.to:
+        return [[n.book, n.chapter, n.verse, n.num, n.para or 0]]
+    if not ctx:
+        return [[n.book, n.chapter, n.verse, n.num, n.para or 0]] if n.num else []
+    if n.num:                              # 「26注1至28注1」：两端之间的全部注解
+        lo, hi = (n.book, n.chapter, n.verse), (n.book, n.chapter, n.to[0])
+        keys = ctx["note_keys"]
+        out = []
+        for i in range(bisect.bisect_left(keys, lo), bisect.bisect_right(keys, hi)):
+            for num in ctx["note_nums"][keys[i]]:
+                if (keys[i] == lo and num < n.num) or (keys[i] == hi and num > n.to[1]):
+                    continue
+                out.append([keys[i][0], keys[i][1], keys[i][2], num, 0])
+        return out
+    if n.scope is None:
+        return []
+    rng = _range_of(parser, n.scope)
+    if len(rng) == 2:                      # 篇题
+        lo = hi = (rng[0], rng[1], 0)
+    elif len(rng) in (3, 4):               # 单节 / 整章
+        lo, hi = (rng[0], rng[1], rng[2] or 1), (rng[0], rng[1], rng[2] or 999)
+    elif len(rng) == 6:
+        lo, hi = (rng[0], rng[1], rng[2] or 1), (rng[3], rng[4], rng[5] or 999)
+    elif len(rng) == 8:
+        lo, hi = (rng[0], rng[1], rng[2]), (rng[4], rng[5], rng[6] or 999)
+    else:
+        return []
+    keys = ctx["note_keys"]
+    out: List[List[int]] = []
+    for i in range(bisect.bisect_left(keys, lo), bisect.bisect_right(keys, hi)):
+        b, ch, sec = keys[i]
+        out.extend([b, ch, sec, num, 0] for num in ctx["note_nums"][keys[i]])
+    return out
+
+
+def resolve_region(parser, book: int, chapter: int, verse: int, text: str,
+                   ctx: Optional[dict] = None, _depth: int = 0) -> List[dict]:
+    """解析正版的一个可点区间（或一条串珠原文）。
+
+    与正版一致：区间文本整体是引用串，以该注解/串珠所属的 (书, 章, 节) 为上下文
+    独立解析，区间之间互不继承。返回按位置排序、互不重叠的
+    [{s, e, r?, x?, n?}]（s/e 为 text 内坐标）。
+    """
+    if parser is None or not text:
+        return []
+    bare = text.strip().strip('"').strip()
+    m = _BEAD_POINTER_RE.match(bare)
+    if m:
+        target = (ctx or {}).get("beads", {}).get((book, chapter, int(m.group(1)), m.group(2)))
+        if not target or _depth >= 3:
+            return []
+        sub = resolve_region(parser, book, chapter, verse, target, ctx, _depth + 1)
+        merged = _join_items(sub)
+        if merged:
+            merged.update(s=0, e=len(text))
+        return [merged] if merged else []
+
+    ctx_chapter = chapter
+    for (ob, oc, ov, prefix), och in _REGION_CHAPTER_OVERRIDES.items():
+        if (ob, oc, ov) == (book, chapter, verse) and bare.startswith(prefix):
+            ctx_chapter = och
+    try:
+        result = parser.parse(text, book, ctx_chapter, region=True, ctx_verse=verse)
+    except Exception:
+        return []
+    off = getattr(result, "offset", 0) or 0
+    items: List[dict] = []
+    for r in result.refs:
+        item = {"s": r.lo + off, "e": r.hi + off, "r": _ref_token(parser, r)}
+        rng = _range_of(parser, r)
+        if rng:
+            item["x"] = _encode_ranges([rng])
+        items.append(item)
+    for n in result.notes:
+        targets = _note_targets(parser, n, ctx)
+        if targets:
+            items.append({"s": n.lo + off, "e": n.hi + off, "n": _encode_ranges(targets)})
+    items = [it for it in items if 0 <= it["s"] < it["e"] <= len(text)]
+    items.sort(key=lambda it: (it["s"], it["e"]))
+    out: List[dict] = []
+    for it in items:                       # 前端不渲染重叠区间：重叠的并成一个
+        if out and it["s"] < out[-1]["e"]:
+            merged = _join_items([out[-1], it])
+            merged.update(s=out[-1]["s"], e=max(out[-1]["e"], it["e"]))
+            out[-1] = merged
+        else:
+            out.append(it)
+    return out
+
+
+def _join_items(items: List[dict]) -> dict:
+    """把若干区间项的目标合成一项（去重、保持顺序）。"""
+    merged: dict = {}
+    for key, sep in (("r", ","), ("x", ";"), ("n", ";")):
+        parts: List[str] = []
+        for it in items:
+            for p in str(it.get(key) or "").split(sep):
+                if p and p not in parts:
+                    parts.append(p)
+        if parts:
+            merged[key] = sep.join(parts)
+    return merged
+
+
+def _preload_note_refs(
+    conn: sqlite3.Connection,
+    parser,
+    region_ctx: Optional[dict] = None,
+) -> Dict[int, List[dict]]:
+    """预解析注解内可点的引经区间（正版 footnote_link 表）。
+
+    可点位置完全取自正版：footnote_link 表的 (note_id, start, end) 区间，
+    每个区间以注解所属的 (书, 章, 节) 为上下文独立解析——正版区间之外的
+    文字一律不可点，一个区间只生成一个可点 span。
+
+    返回 { footnote._id: [ {s,e,r,x,n} ] }：
+      s/e = 注文（去首尾空白后）内的字符区间（0-based，end 排他）
+      r   = 该区间的引用串（如 "弗1:10"）
+      x   = 结构化区间编码（前端检索用）
+      n   = 注解指针编码（如「创十九37注2一段」→ "1,19,37,2,1"）
+    """
+    if parser is None:
+        return {}
+    try:
+        links = conn.execute(
+            "SELECT note_id, start, end FROM footnote_link ORDER BY note_id, start"
+        ).fetchall()
+    except sqlite3.Error:
+        links = []
+    if not links:
+        print("  ⚠ 缺少 footnote_link（正版可点区间），bible-refs.json 降级为仅串珠引用")
+        return {}
+    if region_ctx is None:
+        region_ctx = build_region_context(conn)
+
+    notes = {
+        int(nid): (int(b), int(ch), int(sec), str(note or ""))
+        for nid, b, ch, sec, note in conn.execute(
+            "SELECT _id, book_index, chapter, section, note FROM footnote"
+        )
+    }
+    out: Dict[int, List[dict]] = defaultdict(list)
+    for note_id, start, end in links:
+        meta = notes.get(int(note_id))
+        if meta is None:
+            continue
+        b, ch, sec, raw = meta
+        start, end = int(start), int(end)
+        if not (0 <= start < end <= len(raw)):
+            continue
+        lead = len(raw) - len(raw.lstrip())      # 导出的注文会 strip()
+        item = _join_items(resolve_region(parser, b, ch, sec, raw[start:end], region_ctx))
+        if item and start >= lead:
+            item.update(s=start - lead, e=end - lead)
+            out[int(note_id)].append(item)
+    return dict(out)
+
+
+def _parse_text(parser, book: int, chapter: int, text: str):
+    """解析一次，供引用串 / 区间 / 注解指针三种产物共用。"""
+    if parser is None or not text:
+        return None
+    try:
+        return parser.parse(text, book, chapter)
+    except Exception:
+        return None
+
+
+def _ref_token(parser, r) -> str:
+    """单条引用 → 前端可直接使用的引用串（与 data-refs 同款语法）。"""
+    acr = parser.books.get(r.book, ("", str(r.book), 1))[1]
+    p1 = r.part if r.part in ("上", "中", "下") else ""
+    p2 = r.part2 if r.part2 in ("上", "中", "下") else ""
+    if r.v1 == 0:  # 整章；诗篇篇题（part=标题）只显示标题行
+        if r.chapter2:
+            acr2 = parser.books[r.book2][1] if r.book2 else acr
+            token = f"{acr}{r.chapter}-{acr2}{r.chapter2}"
+        elif r.part == "标题":
+            token = f"{acr}{r.chapter}:0T"
+        else:
+            token = f"{acr}{r.chapter}:0"
+    elif r.chapter2 or (p1 and r.v2 and r.v2 != r.v1):
+        # 跨章节区间 / 起点带半节的区间：书c:v1[半节]-书c2:v2[半节]
+        token = (f"{acr}{r.chapter}:{r.v1}{p1}"
+                 f"-{acr}{r.chapter2 or r.chapter}:{r.v2}{p2}")
+    elif r.v2 and r.v2 != r.v1:
+        token = f"{acr}{r.chapter}:{r.v1}-{r.v2}{p2}"
+    else:
+        token = f"{acr}{r.chapter}:{r.v1}{p1}"
+    return token
+
+
+_REF_UNIT = {"上": 1, "下": 2}   # 与 content.flag 一致；中无数据，按整节处理
+
+
+def _range_of(parser, r) -> List[int]:
+    """单条引用 → 结构化区间（变长编码）。空表示不可用。"""
+    if not parser.valid(r):
+        return []
+    u1 = _REF_UNIT.get(r.part or "", 0)
+    u2 = _REF_UNIT.get(r.part2 or "", 0)
+    if r.v1 == 0 and r.part == "标题" and not r.chapter2:
+        rng = [r.book, r.chapter]       # 仅篇题
+    elif r.v1 == 0:                     # 整章 / 章范围（可跨卷）
+        b2 = r.book2 or r.book
+        c2 = r.chapter2 or r.chapter
+        rng = [r.book, r.chapter, 0] if (b2 == r.book and c2 == r.chapter) else \
+              [r.book, r.chapter, 0, b2, c2, 0]
+    elif r.chapter2:                    # 跨章节区间
+        rng = [r.book, r.chapter, r.v1, u1,
+               r.book, r.chapter2, r.v2 or 0, u2]
+        if not rng[3] and not rng[7]:
+            rng = [rng[0], rng[1], rng[2], rng[4], rng[5], rng[6]]
+    elif r.v2 and r.v2 != r.v1:         # 同章节区间
+        rng = [r.book, r.chapter, r.v1, r.book, r.chapter, r.v2]
+        if u1 or u2:
+            rng = [r.book, r.chapter, r.v1, u1, r.book, r.chapter, r.v2, u2]
+    else:                               # 单节
+        rng = [r.book, r.chapter, r.v1, u1] if u1 else [r.book, r.chapter, r.v1]
+    if r.v1 and r.v2 and r.v2 < r.v1 and not r.chapter2:
+        return []                       # 源区间被截断（如「腓二5～1」）：与权威 App 的 BETWEEN 结果一致为空
+    return rng
+
+
+def _encode_ranges(ranges: List[List[int]]) -> str:
+    """把区间数组编码为紧凑字符串："b,c,v;b,c,v1,b2,c2,v2"。"""
+    return ";".join(",".join(str(n) for n in rng) for rng in ranges)
+
+
+def _preload_footnotes(
+    conn: sqlite3.Connection,
+) -> Tuple[
+    Dict[Tuple[int, int, int, int], List[Tuple[int, int]]],
+    Dict[VerseKey, Dict[str, str]],
+    Dict[VerseKey, Dict[str, int]],
+]:
+    """预取全部 footnote 数据，返回 (标记映射, 注解内容映射, 注文 _id 映射)。"""
     footnote_by_flag: Dict[Tuple[int, int, int, int], List[Tuple[int, int]]] = defaultdict(list)
     notes_by_base: Dict[VerseKey, Dict[str, str]] = defaultdict(dict)
+    noteid_by_base: Dict[VerseKey, Dict[str, int]] = defaultdict(dict)
 
-    foot_rows = conn.execute(
+    rows = conn.execute(
         """
-        SELECT book_index, chapter, section, flag, location, seq, note
+        SELECT _id, book_index, chapter, section, flag, location, seq, note
         FROM footnote
         ORDER BY book_index, chapter, section, flag, seq, location
         """
     ).fetchall()
-    for b, ch, sec, flag, loc, seq, note in foot_rows:
+    for nid, b, ch, sec, flag, loc, seq, note in rows:
         key_flag = (int(b), int(ch), int(sec), int(flag))
         if loc is not None and seq is not None:
             footnote_by_flag[key_flag].append((int(loc), int(seq)))
-
         if note is not None:
             note_text = str(note).strip()
             if note_text:
                 base = VerseKey(int(b), int(ch), int(sec))
                 notes_by_base[base][str(seq)] = note_text
+                if nid is not None:
+                    noteid_by_base[base][str(seq)] = int(nid)
 
+    return footnote_by_flag, notes_by_base, noteid_by_base
+
+
+def _preload_beads(
+    conn: sqlite3.Connection,
+    token_map: Dict[str, str],
+    do_normalize: bool,
+    ref_parser=None,
+    region_ctx: Optional[dict] = None,
+) -> Tuple[
+    Dict[Tuple[int, int, int, int], List[Tuple[int, str]]],
+    Dict[VerseKey, Dict[str, str]],
+    Dict[VerseKey, Dict[str, Dict[str, object]]],
+]:
+    """预取全部 bead 数据，返回 (标记映射, 串珠内容映射, 权威引用映射)。
+
+    串珠内容（bead 字段）保持既有归一化行为；
+    权威引用映射形如 {base: {seq: {"r": "约1:1", "x": "43,1,1", "n": "43,1,2,1,0"}}}，
+    每条串珠原文按正版口径整条解析（resolve_region，与注解可点区间同一入口）。
+    """
     bead_by_flag: Dict[Tuple[int, int, int, int], List[Tuple[int, str]]] = defaultdict(list)
     xrefs_by_base: Dict[VerseKey, Dict[str, str]] = defaultdict(dict)
+    bead_refs_by_base: Dict[VerseKey, Dict[str, Dict[str, object]]] = defaultdict(dict)
+    if ref_parser is not None and region_ctx is None:
+        region_ctx = build_region_context(conn)
 
-    bead_rows = conn.execute(
+    rows = conn.execute(
         """
         SELECT book_index, chapter, section, flag, location, seq, bead
         FROM bead
         ORDER BY book_index, chapter, section, flag, seq, location
         """
     ).fetchall()
-    for b, ch, sec, flag, loc, seq, bead_text in bead_rows:
+    for b, ch, sec, flag, loc, seq, bead_text in rows:
         key_flag = (int(b), int(ch), int(sec), int(flag))
         if loc is not None and seq is not None:
             bead_by_flag[key_flag].append((int(loc), str(seq)))
-
         if bead_text is not None:
-            text = str(bead_text).strip()
-            if text:
+            raw = str(bead_text).strip()
+            if raw:
                 base = VerseKey(int(b), int(ch), int(sec))
-                if normalize_xref:
-                    text = normalize_xrefs(text, token_map)
+                text = normalize_xrefs(raw, token_map) if do_normalize else raw
                 xrefs_by_base[base][str(seq)] = text
+                entry = _join_items([
+                    it for it in resolve_region(ref_parser, int(b), int(ch), int(sec), raw, region_ctx)
+                    if it.get("x") or it.get("n")      # 越界/不存在的引用不进串珠列表
+                ])
+                if entry:
+                    bead_refs_by_base[base][str(seq)] = {
+                        "r": entry.get("r", ""), "x": entry.get("x", ""), "n": entry.get("n", ""),
+                    }
+
+    return bead_by_flag, xrefs_by_base, bead_refs_by_base
+
+
+def export_json(
+    conn: sqlite3.Connection,
+    out_dir: Path,
+    normalize_xref: bool,
+    book_map: Dict[int, str],
+    token_map: Dict[str, str],
+    footnote_by_flag: Dict,
+    notes_by_base: Dict,
+    noteid_by_base: Dict,
+    bead_by_flag: Dict,
+    xrefs_by_base: Dict,
+    refs_by_note_id: Dict[int, List[dict]],
+    bead_refs_by_base: Dict,
+) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 预取（footnote / bead / refs）由 main 传入（见 _preload_footnotes / _preload_beads / _preload_note_refs）
 
     # 导出 text
     bible_text: Dict[str, str] = {}
@@ -495,13 +815,65 @@ def export_json(conn: sqlite3.Connection, out_dir: Path, normalize_xref: bool) -
         sorted_items = sorted(seq_map.items(), key=lambda kv: kv[0])
         bible_xrefs[key] = {k: v for k, v in sorted_items}
 
+    # 导出 refs：注解/串珠预解析引用（对齐 bible 项目分片提取结构）
+    #   noteRefs[key][seq]    = [{s,e,r,x,n}]（注解内可点区间，来自正版 footnote_link；
+    #                            x/n 值内嵌在区间项里，前端 renderNoteWithSpans 直接消费）
+    #   xrefRefs/xrefRanges/xrefPointers[key][letter] = 串珠权威引用（r / x / n）
+    #   bookIndex = {书卷缩写: book_index}
+    book_index_map: Dict[str, int] = {acr: bi for bi, acr in book_map.items()}
+
+    # note_id → (base, seq) 反查（noteid_by_base: {VerseKey: {seq: _id}}）
+    id_to_where: Dict[int, Tuple[VerseKey, str]] = {}
+    for base, seq_map in noteid_by_base.items():
+        for seq, nid in seq_map.items():
+            id_to_where[int(nid)] = (base, str(seq))
+
+    note_refs: Dict[str, Dict[str, List[dict]]] = {}
+    for note_id, items in refs_by_note_id.items():
+        where = id_to_where.get(int(note_id))
+        if not where:
+            continue
+        base, seq = where
+        key = f"{book_map.get(base.book_index, str(base.book_index))}{base.chapter}:{base.section}"
+        bucket = note_refs.setdefault(key, {})
+        if seq in bucket:
+            # 同 (节, seq) 多行 footnote：合并区间后重排（同 note 的区间互不重叠，跨行按 s 排序即可）
+            bucket[seq] = sorted(bucket[seq] + items, key=lambda it: (it.get("s", 0), it.get("e", 0)))
+        else:
+            bucket[seq] = items
+
+    xref_refs: Dict[str, Dict[str, str]] = {}
+    xref_ranges: Dict[str, Dict[str, str]] = {}
+    xref_pointers: Dict[str, Dict[str, str]] = {}
+    for base, seq_map in bead_refs_by_base.items():
+        if not seq_map:
+            continue
+        key = f"{book_map.get(base.book_index, str(base.book_index))}{base.chapter}:{base.section}"
+        for seq, entry in seq_map.items():
+            if entry.get("r"):
+                xref_refs.setdefault(key, {})[seq] = str(entry["r"])
+            if entry.get("x"):
+                xref_ranges.setdefault(key, {})[seq] = str(entry["x"])
+            if entry.get("n"):
+                xref_pointers.setdefault(key, {})[seq] = str(entry["n"])
+
+    bible_refs: Dict[str, dict] = {
+        "noteRefs": note_refs,
+        "xrefRefs": xref_refs,
+        "xrefRanges": xref_ranges,
+        "xrefPointers": xref_pointers,
+        "bookIndex": book_index_map,
+    }
+
     p_text = out_dir / "bible-text.json"
     p_notes = out_dir / "bible-notes.json"
     p_xrefs = out_dir / "bible-xrefs.json"
+    p_refs = out_dir / "bible-refs.json"
 
     p_text.write_text(json.dumps(bible_text, ensure_ascii=False, indent=2), encoding="utf-8")
     p_notes.write_text(json.dumps(bible_notes, ensure_ascii=False, indent=2), encoding="utf-8")
     p_xrefs.write_text(json.dumps(bible_xrefs, ensure_ascii=False, indent=2), encoding="utf-8")
+    p_refs.write_text(json.dumps(bible_refs, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _mb(p: Path) -> float:
         return p.stat().st_size / 1024.0 / 1024.0
@@ -510,6 +882,70 @@ def export_json(conn: sqlite3.Connection, out_dir: Path, normalize_xref: bool) -
     print(f"  bible-text.json   : {len(bible_text)} 节, {_mb(p_text):.2f} MB")
     print(f"  bible-notes.json  : {len(bible_notes)} 节, {_mb(p_notes):.2f} MB")
     print(f"  bible-xrefs.json  : {len(bible_xrefs)} 节, {_mb(p_xrefs):.2f} MB")
+    print(f"  bible-refs.json   : 注解区间 {sum(len(v) for v in note_refs.values())} 条 / "
+          f"串珠引用 {sum(len(v) for v in xref_refs.values())} 条, {_mb(p_refs):.2f} MB")
+
+
+def export_en_text(out_dir: Path, book_map: Dict[int, str]) -> None:
+    """从 en_rcv.db 导出英文恢复本经文，键空间与 bible-text.json 完全一致
+    （中文书卷缩写+章:节），供前端英文模式下弹窗经文显示英文：
+
+    - bible-text-en.json : { "创1:1": "In the beginning God created ...", ... }
+    - bible-books-en.json: { "创": "Gen", "出": "Ex", ... }（中文缩写→英文缩写，
+      弹窗引用标签「创1:1」→「Gen 1:1」）
+
+    en_rcv.db 只有经文（无注解/串珠/半节 flag），半节键（创1:1上）在英文
+    数据中不存在，前端查不到时自动回退中文文本。缺库时打印并跳过。
+    """
+    en_db = HERE / "resource" / "bible-db" / "en_rcv.db"
+    if not en_db.exists():
+        print("  ⚠ en_rcv.db 不存在，跳过英文经文导出")
+        return
+
+    conn = sqlite3.connect(str(en_db))
+    try:
+        # main 表：id（书号 1-66）→ engs（英文缩写 Gen/Ex/John…）
+        engs_by_idx: Dict[int, str] = {}
+        for row_id, engs in conn.execute("SELECT id, engs FROM main ORDER BY id"):
+            engs_by_idx[int(row_id)] = str(engs or "").strip()
+
+        if not engs_by_idx:
+            print("  ⚠ en_rcv.db main 表为空，跳过英文经文导出")
+            return
+
+        # 反查：engs → 书号
+        idx_by_engs = {e: bi for bi, e in engs_by_idx.items()}
+
+        # 英文经文：engs+chap+sec → 中文缩写键
+        bible_text_en: Dict[str, str] = {}
+        for engs, chap, sec, txt in conn.execute(
+            "SELECT engs, chap, sec, txt FROM rcv_verse_eng ORDER BY engs, chap, sec"
+        ):
+            book_idx = idx_by_engs.get(str(engs or "").strip())
+            if book_idx is None:
+                continue
+            abbr = book_map.get(book_idx)
+            if not abbr:
+                continue
+            key = f"{abbr}{int(chap)}:{int(sec)}"
+            bible_text_en[key] = str(txt or "")
+    finally:
+        conn.close()
+
+    # 中文缩写 → 英文缩写（供前端标签替换）
+    books_en: Dict[str, str] = {}
+    for bi, abbr in book_map.items():
+        e = engs_by_idx.get(bi)
+        if e:
+            books_en[abbr] = e
+
+    p_text_en = out_dir / "bible-text-en.json"
+    p_books_en = out_dir / "bible-books-en.json"
+    p_text_en.write_text(json.dumps(bible_text_en, ensure_ascii=False, indent=2), encoding="utf-8")
+    p_books_en.write_text(json.dumps(books_en, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    print(f"  bible-text-en.json : {len(bible_text_en)} 节, {p_text_en.stat().st_size / 1024 / 1024:.2f} MB")
+    print(f"  bible-books-en.json: {len(books_en)} 卷")
 
 
 def parse_args() -> argparse.Namespace:
@@ -534,7 +970,49 @@ def main() -> None:
 
     conn = open_db(args.sql_dump, sqlite_db)
     try:
-        export_json(conn, args.out_dir, normalize_xref=args.normalize_xrefs)
+        book_map = load_book_acronym_map(conn)
+        token_map = build_book_token_map(book_map)
+
+        print("预加载数据...")
+        footnote_by_flag, notes_by_base, noteid_by_base = _preload_footnotes(conn)
+
+        # 预解析注解内可点区间（正版 footnote_link；缺表/缺解析器时降级为空）
+        ref_parser = None
+        region_ctx = None
+        refs_by_note_id: Dict[int, List[dict]] = {}
+        try:
+            from ref_link_parser import RefParser  # 同目录模块（复制自 bible 项目）
+            ref_parser = RefParser.from_project_db(str(sqlite_db))
+            region_ctx = build_region_context(conn)
+            refs_by_note_id = _preload_note_refs(conn, ref_parser, region_ctx)
+            total_refs = sum(len(v) for v in refs_by_note_id.values())
+            print(f"  注解引经区间：{total_refs} 个（{len(refs_by_note_id)} 条注）")
+        except Exception as exc:  # 解析器或表缺失都不应阻断导出
+            print(f"  注解引经区间：跳过（{exc}）")
+
+        bead_by_flag, xrefs_by_base, bead_refs_by_base = _preload_beads(
+            conn, token_map, args.normalize_xrefs, ref_parser, region_ctx,
+        )
+        if bead_refs_by_base:
+            total = sum(len(v) for v in bead_refs_by_base.values())
+            print(f"  串珠权威引用：{total} 条")
+
+        export_json(
+            conn, args.out_dir,
+            normalize_xref=args.normalize_xrefs,
+            book_map=book_map,
+            token_map=token_map,
+            footnote_by_flag=footnote_by_flag,
+            notes_by_base=notes_by_base,
+            noteid_by_base=noteid_by_base,
+            bead_by_flag=bead_by_flag,
+            xrefs_by_base=xrefs_by_base,
+            refs_by_note_id=refs_by_note_id,
+            bead_refs_by_base=bead_refs_by_base,
+        )
+
+        # 英文恢复本经文（en_rcv.db；缺库静默跳过，前端英文模式自动回退中文）
+        export_en_text(args.out_dir, book_map)
     finally:
         conn.close()
 
