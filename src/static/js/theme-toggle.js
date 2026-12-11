@@ -1416,6 +1416,15 @@
             h.push(row('最近错误', rt.lastError ? esc(rt.lastError) : '—'));
             h.push(row('首音延迟', rt.lastSpeakMs ? rt.lastSpeakMs + ' ms' : '—'));
             h.push(row('朗读请求', rt.nativeSpeakCalls != null ? esc(rt.nativeSpeakCalls) + ' 次（本次会话）' : '—'));
+            // 鸿蒙 speakDirect「假成功」关键线索：直读模式 + 位置停滞
+            h.push(row('直读模式', n.isSpeakDirect === true ? badge(false, 'speakDirect（降级直读）') : (n.isSpeakDirect === false ? '否（文件播放）' : '—')));
+            h.push(row('位置推进', rt.posStalled === true
+                ? '<span style="color:var(--danger-text)">停滞（疑似假出声）</span>'
+                : (rt.posStalled === false ? '正常' : '—')));
+            if (rt.lastDegradeReason) {
+                var reasonMap = { stall: '位置停滞', timeout: '播放超时', 'native-fail': '原生连续失败', 'no-plugin': '插件缺失' };
+                h.push(row('降级原因', esc(reasonMap[rt.lastDegradeReason] || rt.lastDegradeReason)));
+            }
 
             // ── Web Speech API 详情（独立分区）──────────────────────────
             var ws = d.webSpeech || {};
@@ -1514,6 +1523,9 @@
             L('最近错误', rt.lastError || '');
             L('首音延迟', rt.lastSpeakMs ? rt.lastSpeakMs + 'ms' : '');
             L('朗读请求', rt.nativeSpeakCalls != null ? rt.nativeSpeakCalls + '次' : '');
+            L('直读模式', n.isSpeakDirect === true ? 'speakDirect' : (n.isSpeakDirect === false ? '否' : ''));
+            L('位置推进', rt.posStalled === true ? '停滞（疑似假出声）' : (rt.posStalled === false ? '正常' : ''));
+            L('降级原因', rt.lastDegradeReason || '');
             L('媒体音量', n.mediaVolume || '');
             var ws = d.webSpeech || {};
             L('Web语音可用性', rt.webSpeechUsable === true ? '可用' : (rt.webSpeechUsable === false ? '不可用' : '未测'));

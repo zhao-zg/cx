@@ -671,6 +671,16 @@
       var _nativeProgressHandle = null; // ttsProgress 监听句柄
       var _nativeLogHandle     = null; // ttsLog 监听句柄（Java 诊断日志）
       var _lastPosMs        = -1;   // ttsPosition 最近一次接受的 posMs（-1=尚未接受）
+      // ★ 位置推进侦测（鸿蒙 speakDirect 假成功修复）：
+      //   鸿蒙降级到 speakDirect 后引擎"假成功"——不出声、不回调 onDone，
+      //   但 Java 仍每 50ms 推一次静止的 posMs。若只看 _lastPosMs>=0 会
+      //   误判为"已出声"，导致 5s 超时降级永不触发（界面在播、实际无声）。
+      //   此处记录 posMs 真正变化的时间戳，用"位置停滞"代替"收到位置"做判据。
+      var _lastPosAdvanceAt = 0;    // posMs 最近一次实际前进的时间戳（Date.now()）
+      // ★ 用「历史最大位置」判推进，不用 _lastPosMs。后者会被循环重置/ttsStopped
+      //   等流程置 -1，导致静止 posMs=0 被误判为「新推进」而反复刷新时间戳，
+      //   停滞检测永不触发（端到端测试已复现此竞态）。
+      var _maxAcceptedPosMs = -1;   // 本次 speak 接受过的最大 posMs
       var _originalTotalDuration = 0; // 原始估算总时长（不受倍速覆盖，用于 charsPerSec 插值）
       // -- 预构建缓存 ----------------------------------------------------------
       // prebuildText() 在页面加载时预提取文本和 segmentMap，
@@ -1204,17 +1214,7 @@
           // ★ NativeTTS 不可用且有 Web Speech → 降级
           if (_hasWebSpeechFallback && !useWebSpeech) {
             console.log('[CXSpeech] ★ NativeTTS 插件不可用，降级到 Web Speech API');
-            useNativeTTS = false;
-            useWebSpeech = true;
-            speechTime.textContent = '已切换到浏览器朗读';
-            speechTime.style.color = '#dd6b20';
-            setTimeout(function () { speechTime.textContent = '00:00 / 00:00'; speechTime.style.color = ''; }, 3000);
-            setTimeout(function() {
-              // 降级后用 Web Speech 从头开始播放
-              if (fullText && state !== 'playing') {
-                startSpeakingFromPercent(0);
-              }
-            }, 300);
+            degradeToWebSpeech('no-plugin');
             return;
           }
           setState('idle'); // 恢复状态，允许用户重试
@@ -1239,6 +1239,8 @@
         _nativeCharsDone = -1;
         _nativeCharsDoneTime = 0;
         _lastPosMs = -1;
+        _lastPosAdvanceAt = 0;    // 每次 speak 重置停滞计时基准
+        _maxAcceptedPosMs = -1;   // 同步重置历史最大位置
 
         if (typeof NativeTTS.addListener === 'function') {
           var _speakCallTime = Date.now(); // nativeSpeak 调用时刻
@@ -1263,10 +1265,19 @@
                 _nativeCharsDone = -1;
                 _nativeCharsDoneTime = 0;
                 _lastPosMs = -1;
+                _maxAcceptedPosMs = -1; // 循环重启：允许位置从 0 重新增长
+                _lastPosAdvanceAt = Date.now();
                 setTTSHighlight(null);
               } else {
                 return;  // chunk 切换时的瞬态回退，忽略
               }
+            }
+            // ★ 只在 posMs 超过历史最大值时刷新时间戳。用 _maxAcceptedPosMs 而非
+            //   _lastPosMs，避免循环重置/ttsStopped 把 _lastPosMs 置 -1 后，
+            //   静止 posMs=0 被误判为新推进（鸿蒙假成功会因此永不触发停滞检测）。
+            if (data.posMs > _maxAcceptedPosMs) {
+              _maxAcceptedPosMs = data.posMs;
+              _lastPosAdvanceAt = Date.now();
             }
             _lastPosMs = data.posMs;
             elapsedOffset = data.posMs / 1000;
@@ -1352,23 +1363,7 @@
             console.log('[CXSpeech] NativeTTS consecutive failures: ' + _nativeTTSFailCount + '/' + _NATIVE_FAIL_THRESHOLD);
             if (_nativeTTSFailCount >= _NATIVE_FAIL_THRESHOLD && _hasWebSpeechFallback && !useWebSpeech) {
               console.log('[CXSpeech] ★ NativeTTS 连续失败 ' + _nativeTTSFailCount + ' 次，降级到 Web Speech API');
-              useNativeTTS = false;
-              useWebSpeech = true;
-              _nativeTTSFailCount = 0;
-              if (window.CXSpeech && window.CXSpeech._setDiag) {
-                window.CXSpeech._setDiag({ degraded: true, engine: 'web', nativeFailCount: 0 });
-              }
-              // 显示降级提示
-              speechTime.textContent = '已切换到浏览器朗读';
-              speechTime.style.color = '#dd6b20';
-              setTimeout(function () { speechTime.textContent = '00:00 / 00:00'; speechTime.style.color = ''; }, 3000);
-              // 使用 Web Speech 重试播放
-              nativeStopService(true);
-              setTimeout(function() {
-                if (fullText && state !== 'playing') {
-                  startSpeakingFromPercent(0);
-                }
-              }, 300);
+              degradeToWebSpeech('native-fail');
               return;
             }
 
@@ -1379,49 +1374,64 @@
             setTimeout(function () { speechTime.textContent = '00:00 / 00:00'; speechTime.style.color = ''; }, 4000);
           });
 
-        // 超时检测：3 秒内未出声则记录警告，5 秒后自动重试一次
+        // ★ 位置停滞判定（鸿蒙 speakDirect 假成功修复）
+        //   旧判据 `_lastPosMs < 0` 只认「从未收到位置」。但鸿蒙 speakDirect
+        //   假成功时 Java 仍每 50ms 推静止 posMs，_lastPosMs>=0 恒成立，
+        //   导致超时/重试/降级全部失效（界面在播、实际无声）。
+        //   新判据：位置在 5.5 秒内没有任何实际推进即视为「假出声」。
+        var POS_STALL_MS = 5500; // 停滞阈值，须小于下方超时定时器(7000ms)留足触发余量
+        function posStalled() {
+          if (_lastPosMs < 0) return true;            // 从未收到位置
+          if (!_lastPosAdvanceAt) return false;       // 刚收到首帧，给宽限
+          return (Date.now() - _lastPosAdvanceAt) > POS_STALL_MS;
+        }
+        // 超时检测：4 秒停滞记警告，7 秒后自动重试/降级（阈值 5.5s，留足触发余量）
         setTimeout(function() {
-          if (_lastPosMs < 0 && gen === _speakGeneration && state === 'playing') {
-            console.log('[CXSpeech] \u8b66\u544a: 3\u79d2\u672a\u51fa\u58f0\uff0c\u7b49\u5f85 Java \u54cd\u5e94...');
+          if (posStalled() && gen === _speakGeneration && state === 'playing') {
+            console.log('[CXSpeech] \u8b66\u544a: \u4f4d\u7f6f\u505c\u6ede\uff0c\u7b49\u5f85 Java \u54cd\u5e94...');
           }
-        }, 3000);
+        }, 4000);
         setTimeout(function() {
-          if (_lastPosMs < 0 && gen === _speakGeneration && state === 'playing') {
-            console.log('[CXSpeech] \u8d85\u65f6\u91cd\u8bd5: 5\u79d2\u672a\u51fa\u58f0\uff0c\u53d1\u9001 stop+speak \u91cd\u8bd5');
-            // ★ 超时也算 NativeTTS 失败
-            _nativeTTSFailCount++;
-            // 尝试 stop 再 speak，看能否恢复
-            try { NativeTTS.stop(); } catch(e) {}
-            setTimeout(function() {
-              if (_lastPosMs < 0 && gen === _speakGeneration && state === 'playing') {
-                // ★ 如果已达到降级阈值，直接切换到 Web Speech
-                if (_nativeTTSFailCount >= _NATIVE_FAIL_THRESHOLD && _hasWebSpeechFallback && !useWebSpeech) {
-                  console.log('[CXSpeech] ★ 超时降级: NativeTTS 无响应，切换到 Web Speech API');
-                  useNativeTTS = false;
-                  useWebSpeech = true;
-                  _nativeTTSFailCount = 0;
-                  if (window.CXSpeech && window.CXSpeech._setDiag) {
-                    window.CXSpeech._setDiag({ degraded: true, engine: 'web', nativeFailCount: 0, lastTimeout: true });
-                  }
-                  nativeStopService(true);
-                  speechTime.textContent = '已切换到浏览器朗读';
-                  speechTime.style.color = '#dd6b20';
-                  setTimeout(function () { speechTime.textContent = '00:00 / 00:00'; speechTime.style.color = ''; }, 3000);
-                  setTimeout(function() {
-                    if (fullText && state !== 'playing') startSpeakingFromPercent(0);
-                  }, 300);
-                  return;
-                }
-                console.log('[CXSpeech] \u91cd\u8bd5 speak...');
-                try {
-                  NativeTTS.speak({ text: segmentText, lang: lang, rate: rate, title: title, artist: artist,
-                    startSecs: targetSeconds || 0, totalSecs: totalDuration || 0, loop: isLooping })
-                  .catch(function(e) { console.log('[CXSpeech] \u91cd\u8bd5\u5931\u8d25: ' + e); });
-                } catch(e) { console.log('[CXSpeech] \u91cd\u8bd5\u5f02\u5e38: ' + e); }
-              }
-            }, 200);
+          if (!posStalled() || gen !== _speakGeneration || state !== 'playing') return;
+          // ★ 降级判定分两种：
+          //   a) 收到过位置却停滞 = 鸿蒙 speakDirect「假成功」强信号 → 立即降级
+          //   b) 从未收到位置 = 可能是引擎启动慢 → 重试一次，仍失败才降级（保守）
+          var stalledWithPos = (_lastPosMs >= 0 && _lastPosAdvanceAt > 0 && posStalled());
+          _nativeTTSFailCount++;
+          if (window.CXSpeech && window.CXSpeech._setDiag) {
+            window.CXSpeech._setDiag({ posStalled: true, nativeFailCount: _nativeTTSFailCount });
           }
-        }, 5000);
+
+          if (stalledWithPos) {
+            // 强信号：直接降级，不先 stop 再判断。
+            // 否则 NativeTTS.stop() 会触发 ttsStateChanged('stopped') 把 state 置 idle、
+            // 清空 fullText，导致二次确认的 state==='playing' 永不成立而卡死。
+            console.log('[CXSpeech] ★ 位置停滞强信号，立即降级到 Web Speech API');
+            if (window.CXSpeech && window.CXSpeech._setDiag) {
+              window.CXSpeech._setDiag({ lastStallDegrade: true });
+            }
+            degradeToWebSpeech('stall');
+            return;
+          }
+
+          // 保守路径：从未收到位置，stop 后重试一次
+          console.log('[CXSpeech] \u8d85\u65f6\u91cd\u8bd5: \u65e0\u4f4d\u7f6f\u54cd\u5e94\uff0c\u53d1\u9001 stop+speak \u91cd\u8bd5');
+          try { NativeTTS.stop(); } catch(e) {}
+          setTimeout(function() {
+            if (gen !== _speakGeneration || state !== 'playing') return;
+            if (_nativeTTSFailCount >= _NATIVE_FAIL_THRESHOLD && _hasWebSpeechFallback && !useWebSpeech) {
+              console.log('[CXSpeech] ★ 重试后仍无响应，降级到 Web Speech API');
+              degradeToWebSpeech('timeout');
+              return;
+            }
+            console.log('[CXSpeech] \u91cd\u8bd5 speak...');
+            try {
+              NativeTTS.speak({ text: segmentText, lang: lang, rate: rate, title: title, artist: artist,
+                startSecs: targetSeconds || 0, totalSecs: totalDuration || 0, loop: isLooping })
+              .catch(function(e) { console.log('[CXSpeech] \u91cd\u8bd5\u5931\u8d25: ' + e); });
+            } catch(e) { console.log('[CXSpeech] \u91cd\u8bd5\u5f02\u5e38: ' + e); }
+          }, 200);
+        }, 7000);
 
         // startTime 保持 0：进度条在 Java 端真正开始播放（首个 ttsPosition 到达）前
         // 停留在起始位置，避免合成延迟期间进度条先走再跳回的问题。
@@ -1451,6 +1461,106 @@
           var NativeTTS = getNativeTTS();
           if (NativeTTS) try { NativeTTS.stop(); } catch (e) {}
         }
+      }
+
+      // ======================================================================
+      // Web Speech 可用性实测（降级前必做）
+      // ======================================================================
+      // 背景：鸿蒙 WebView 里 speechSynthesis 对象存在，但无语音包/speak 不回调，
+      //   降级过去仍然无声且 state 卡 playing。旧代码只用 `'speechSynthesis' in window`
+      //   判定，且 _diag.webSpeechUsable 从未赋值（诊断永远显示「未测」）。
+      // 策略：用一句极短文本真实试读，onstart/onend 视为可用，onerror/超时视为不可用。
+      //   探测期间冻结真实播放状态，完成后回调 true/false，并写入诊断字段。
+      var _wsProbing = false;
+      var _wsFirstChunkStarted = false; // 本次会话 Web Speech 是否曾真实出声（首句静默守卫用）
+      function probeWebSpeech(cb) {
+        if (!_hasWebSpeechFallback || !window.speechSynthesis ||
+            typeof SpeechSynthesisUtterance === 'undefined') {
+          if (window.CXSpeech && window.CXSpeech._setDiag) {
+            window.CXSpeech._setDiag({ webSpeechUsable: false });
+          }
+          cb(false);
+          return;
+        }
+        _wsProbing = true;
+        var settled = false;
+        var timer = null;
+        function finish(ok) {
+          if (settled) return;
+          settled = true;
+          _wsProbing = false;
+          if (timer) { clearTimeout(timer); timer = null; }
+          try { window.speechSynthesis.cancel(); } catch (e) {}
+          if (window.CXSpeech && window.CXSpeech._setDiag) {
+            window.CXSpeech._setDiag({ webSpeechUsable: !!ok });
+          }
+          console.log('[CXSpeech] Web Speech 实测: ' + (ok ? '\u53ef\u7528' : '\u4e0d\u53ef\u7528'));
+          cb(!!ok);
+        }
+        try {
+          window.speechSynthesis.cancel();
+          var probeUtt = new SpeechSynthesisUtterance(_isEn ? 'test' : '\u6d4b\u8bd5');
+          probeUtt.lang = lang;
+          probeUtt.rate = 1;
+          probeUtt.volume = 1;
+          probeUtt.onstart = function() { finish(true); };
+          probeUtt.onend   = function() { finish(true); };
+          probeUtt.onerror = function(e) {
+            // interrupted 可能是 cancel 导致，视为无结论走超时；其余判失败
+            if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
+            finish(false);
+          };
+          window.speechSynthesis.speak(probeUtt);
+          timer = setTimeout(function() { finish(false); }, 2500);
+        } catch (e) {
+          finish(false);
+        }
+      }
+
+      // 统一降级入口：先实测 Web Speech，可用才切换并重启；否则给明确提示而非静默卡死。
+      // ★ 竞态防护：降级可能由 nativeSpeak 内部的超时/reject 回调触发，此时 state 还是
+      //   'playing'。必须立即 ++
+      //   generation 并显式置 idle，否则：① ttsStateChanged('stopped') 异步回传时
+      //   会把 fullText 清空；② 重启条件 `state !== 'playing'` 永不满足导致无声。
+      //   因此先快照全文，切断旧回调，探测后用快照重建。
+      function degradeToWebSpeech(reason) {
+        var savedFullText = fullText;
+        var savedSegMap = _segmentMap ? _segmentMap.slice() : [];
+        stopProgressUpdate();
+        nativeStopService(true);
+        ++_speakGeneration;          // 使所有旧的 ttsPosition/timeout 回调失效
+        setState('idle');            // 立即同步状态，不依赖 ttsStateChanged 异步事件
+
+        probeWebSpeech(function(usable) {
+          if (!usable) {
+            speechTime.textContent = '\u8bbe\u5907\u65e0\u53ef\u7528\u8bed\u97f3\u5f15\u64ce\uff0c\u8bf7\u5728\u7cfb\u7edf\u8bbe\u7f6e\u5b89\u88c5\u4e2d\u6587\u8bed\u97f3\u5305';
+            speechTime.style.color = '#e53e3e';
+            setTimeout(function() {
+              speechTime.textContent = '00:00 / 00:00';
+              speechTime.style.color = '';
+            }, 5000);
+            return;
+          }
+          useNativeTTS = false;
+          useWebSpeech = true;
+          _nativeTTSFailCount = 0;
+          if (window.CXSpeech && window.CXSpeech._setDiag) {
+            window.CXSpeech._setDiag({ degraded: true, engine: 'web', nativeFailCount: 0,
+              lastDegradeReason: reason || '', lastTimeout: reason === 'timeout' });
+          }
+          speechTime.textContent = '\u5df2\u5207\u6362\u5230\u6d4f\u89c8\u5668\u6717\u8bfb';
+          speechTime.style.color = '#dd6b20';
+          setTimeout(function () { speechTime.textContent = '00:00 / 00:00'; speechTime.style.color = ''; }, 3000);
+          setTimeout(function() {
+            // 用快照重建：ttsStateChanged('stopped') 可能在此期间清空了 fullText
+            if (savedFullText && state === 'idle') {
+              fullText = savedFullText;
+              _segmentMap = savedSegMap;
+              totalDuration = 0; elapsedOffset = 0; startTime = 0;
+              startSpeakingFromPercent(0);
+            }
+          }, 300);
+        });
       }
 
       // ======================================================================
@@ -1485,6 +1595,28 @@
         utt.lang = lang; utt.rate = rate;
         // 防止同一 utterance 的 onend 和 onerror(interrupted) 都触发时双重推进
         var consumed = false;
+        // ★ 首句静默守卫：鸿蒙 WebView 可能 speak() 后既不 onstart 也不 onerror，
+        //   导致永久卡住。这里记录首句实际出声（onstart）时间，超时则明确提示。
+        var firstChunkGuard = null;
+        if (currentChunk === 0 && !_wsProbing) {
+          firstChunkGuard = setTimeout(function() {
+            if (consumed || gen !== _speakGeneration || state !== 'playing') return;
+            if (_wsFirstChunkStarted) return; // 曾真实出声过，不再误判
+            console.log('[CXSpeech] Web Speech 首句 6s 无回调，判定不可用');
+            if (window.CXSpeech && window.CXSpeech._setDiag) {
+              window.CXSpeech._setDiag({ webSpeechUsable: false });
+            }
+            consumed = true;
+            stopProgressUpdate();
+            setState('idle');
+            speechTime.textContent = '\u6d4f\u89c8\u5668\u6717\u8bfb\u65e0\u6cd5\u51fa\u58f0\uff0c\u8bf7\u5728\u7cfb\u7edf\u8bbe\u7f6e\u5b89\u88c5\u4e2d\u6587\u8bed\u97f3\u5305';
+            speechTime.style.color = '#e53e3e';
+            setTimeout(function() {
+              speechTime.textContent = '00:00 / 00:00';
+              speechTime.style.color = '';
+            }, 5000);
+          }, 6000);
+        }
 
         // 提前更新高亮：在 speak() 前同步更新，避免部分 Android 设备上 onstart 不触发导致高亮只移动一次
         elapsedOffset = currentElapsedSeconds();
@@ -1495,17 +1627,21 @@
 
         utt.onstart = function () {
           if (gen !== _speakGeneration || state !== 'playing') return;
+          _wsFirstChunkStarted = true;
+          if (firstChunkGuard) { clearTimeout(firstChunkGuard); firstChunkGuard = null; }
           // 重置时钟，保证进度条从本句实际开始时间起算
           elapsedOffset = currentElapsedSeconds();
           startTime = Date.now();
         };
         utt.onend = function () {
+          if (firstChunkGuard) { clearTimeout(firstChunkGuard); firstChunkGuard = null; }
           if (consumed || gen !== _speakGeneration || state !== 'playing') return;
           consumed = true;
           currentChunk++;
           wsPlayNextChunk();
         };
         utt.onerror = function (event) {
+          if (firstChunkGuard) { clearTimeout(firstChunkGuard); firstChunkGuard = null; }
           if (gen !== _speakGeneration) return;
           var err = event && event.error;
           if (err === 'interrupted' || err === 'cancelled') {
@@ -1566,6 +1702,7 @@
         } else {
           ++_speakGeneration;
           var gen = _speakGeneration;
+          _wsFirstChunkStarted = false; // 新一轮播放：重置首句出声标记，守卫重新生效
           try { window.speechSynthesis.cancel(); } catch (e) {}
           stopProgressUpdate();
           // 直接用 _segmentMap 各项的 speakText（buildAll 中已由 processText 处理），
@@ -2341,7 +2478,10 @@
     lastSpeakMs:       0,      // 最近一次 speak 的耗时（Native，首音延迟）
     lastSpeakAt:       0,      // 最近一次收到首个 ttsPosition（音频真正开始）的时间戳
     nativeSpeakCalls:  0,      // 本次会话 Native speak 调用次数（诊断用：区分「未点播放」与「已请求但无声」）
-    lastSpeakCallAt:   0       // 最近一次 Native speak 调用时刻
+    lastSpeakCallAt:   0,      // 最近一次 Native speak 调用时刻
+    posStalled:        false,  // 是否检测到位置停滞（鸿蒙 speakDirect 假成功信号）
+    lastStallDegrade:  false,  // 最近一次降级是否由位置停滞触发
+    lastDegradeReason: ''      // 降级原因：stall/timeout/native-fail/no-plugin
   };
 
   // 供 init 闭包写入诊断状态（失败计数 / 降级 / 首音延迟）
@@ -2390,7 +2530,10 @@
         lastSpeakAt:       _diag.lastSpeakAt || 0,
         nativeSpeakCalls:  _diag.nativeSpeakCalls || 0,
         lastSpeakCallAt:   _diag.lastSpeakCallAt || 0,
-        webSpeechUsable:   _diag.webSpeechUsable
+        webSpeechUsable:   _diag.webSpeechUsable,
+        posStalled:        _diag.posStalled,
+        lastStallDegrade:  _diag.lastStallDegrade,
+        lastDegradeReason: _diag.lastDegradeReason || ''
       },
       webSpeech: null,
       native: null
