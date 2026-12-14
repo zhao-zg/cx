@@ -786,20 +786,47 @@
   }
 
   /* ── 英文恢复本经文（en_rcv.db 导出，键空间与中文一致）──
-     纯英文模式（CXBilingual 'en'）下，弹窗经文文本优先英文、逐键回退中文；
-     引用标签「创1:1」转「Gen 1:1」。中文/英中对照模式不加载、零开销。 */
+     纯英文模式（CXBilingual 'en'）下弹窗一律英文；中英对照模式（'enchs'）
+     下按引用所在语言区分：英文纲目/英文段落里的引用（data-lang="en"）弹
+     英文经文与英文标签，中文引用仍弹中文。中文模式下不加载、零开销。 */
   var _loadingTextEn = false, _cbTextEn = [];
   var _textEnLoaded = false;   /* 已尝试加载（404 也算完成，静默回退中文） */
 
-  function _enWanted() {
+  function _isPureEn() {
     return !!(window.CXBilingual && window.CXBilingual.isEnMode && window.CXBilingual.isEnMode());
   }
-  function _enMode() {
-    return _enWanted() && !!window.CX_BIBLE_TEXT_EN;
+  function _isEnchs() {
+    return !!(window.CXBilingual && window.CXBilingual.isEnchsMode && window.CXBilingual.isEnchsMode());
+  }
+  /* 当前模式是否用得到英文数据（空闲预加载用） */
+  function _enWanted() {
+    return _isPureEn() || _isEnchs();
+  }
+
+  /* 引用所属语言：'en' | 'cn'。优先元素自身 data-lang="en"，
+     其次祖先 .pair-en（英中对照的英文主位）；向上只走到 <body>，
+     避免误读 <html data-lang> 上的全局语言标记。 */
+  function refLangOf(el) {
+    var t = el;
+    while (t && t !== document && t !== document.body) {
+      if (t.dataset && t.dataset.lang === 'en') return 'en';
+      if (t.classList && t.classList.contains('pair-en')) return 'en';
+      t = t.parentNode;
+    }
+    return 'cn';
+  }
+
+  /* 本次渲染应使用的经文语言：纯英文模式恒 'en'；英中对照模式下
+     仅英文引用为 'en'，中文引用保持 'cn'；中文模式恒 'cn' */
+  function textLangOf(lang) {
+    lang = lang === 'en' ? 'en' : 'cn';
+    if (_isPureEn()) return 'en';
+    if (lang === 'en' && _isEnchs()) return 'en';
+    return 'cn';
   }
 
   function ensureBibleTextEn(cb) {
-    if (!_enWanted() || _textEnLoaded) { cb(); return; }
+    if (_textEnLoaded) { cb(); return; }
     _cbTextEn.push(cb);
     if (_loadingTextEn) return;
     _loadingTextEn = true;
@@ -816,9 +843,9 @@
   }
 
   /* 引用标签英文化：「创1:1」→「Gen 1:1」；「诗22:0T/诗22:0」→「Ps 22 title」；
-     半节后缀丢弃（英文无半节划分，数字为准） */
-  function _refLabel(ref) {
-    if (!_enMode() || !window.CX_BIBLE_BOOKS_EN) return ref;
+     半节后缀丢弃（英文无半节划分，数字为准）。lang='cn' 时原样返回 */
+  function _refLabel(ref, lang) {
+    if (lang !== 'en' || !window.CX_BIBLE_BOOKS_EN) return ref;
     var m = ref.match(new RegExp('^(' + REF_BOOK_RE + ')'));
     if (m && window.CX_BIBLE_BOOKS_EN[m[1]]) {
       var en = window.CX_BIBLE_BOOKS_EN[m[1]];
@@ -966,9 +993,10 @@
 
   /* ═══════════════════════════ 渲染经文帧 ═══════════════════════════ */
   /*
-   * frame = { type:'verses', refs:'创1:1,创1:2', label:'...', ranges?, notes? }
+   * frame = { type:'verses', refs:'创1:1,创1:2', label:'...', ranges?, notes?, lang? }
    *       | { type:'footnote', verseKey:'创1:1', num:'1' }
    *       | { type:'xrefs', verseKey:'创1:1', letter:'a' }
+   * lang = 'en' 表示引用来自英文文本（英中对照模式），经文与标签用英文
    */
   function renderFrame(frame) {
     var m = getModal();
@@ -978,18 +1006,23 @@
       m.title.textContent = frame.label || (frame.refs || '').replace(/,/g, '、');
       var renderVersesFn = function () {
         /* 数据已缓存（预加载），直接渲染，避免 loading→内容 双重 innerHTML 导致闪屏 */
-        m.body.innerHTML = renderVerseList(frame.refs, frame.verseKey || '', frame.ranges, frame.notes);
+        m.body.innerHTML = renderVerseList(frame.refs, frame.verseKey || '', frame.ranges, frame.notes, frame.lang);
         m.body.scrollTop = frame._scrollTop || 0;
       };
       /* 带 ranges/notes 的帧需要 refs 数据；refs 未就绪时等加载完成（失败自动回退引用串）；
-         英文模式还需英文经文就绪（否则回退中文渲染，切模式后重开即英文） */
+         英文帧（纯英文模式 / 英中对照的英文引用）还需英文经文就绪 */
       var needRefs = !!(frame.ranges && frame.ranges.length) || !!(frame.notes && frame.notes.length);
-      var needEn = _enWanted() && !_textEnLoaded;
+      var needEn = textLangOf(frame.lang) === 'en' && !_textEnLoaded;
       if (window.CX_BIBLE_TEXT_READY && (!needRefs || _refsLoaded) && !needEn) {
         renderVersesFn();
       } else {
         m.body.innerHTML = '<div class="scripture-popup-loading">加载中…</div>';
-        ensureBibleText(function () { ensureBibleRefs(function () { ensureBibleTextEn(renderVersesFn); }); });
+        ensureBibleText(function () {
+          ensureBibleRefs(function () {
+            if (needEn) ensureBibleTextEn(renderVersesFn);
+            else renderVersesFn();
+          });
+        });
       }
     } else if (frame.type === 'footnote') {
       m.title.textContent = frame.verseKey + ' 注' + frame.num;
@@ -1018,21 +1051,24 @@
         var refRanges = _xrr[frame.letter] || null;
         var refNotes = _xrn[frame.letter] || null;
         if (refs || refRanges || refNotes) {
-          m.body.innerHTML = renderVerseList(refs, frame.verseKey || '', refRanges, refNotes);
+          m.body.innerHTML = renderVerseList(refs, frame.verseKey || '', refRanges, refNotes, frame.lang);
           m.body.scrollTop = frame._scrollTop || 0;
         } else {
           m.body.innerHTML = '<div class="scripture-popup-empty">（未找到串珠）</div>';
           m.body.scrollTop = 0;
         }
       };
-      var needEnX = _enWanted() && !_textEnLoaded;
+      var needEnX = textLangOf(frame.lang) === 'en' && !_textEnLoaded;
       if (window.CX_BIBLE_XREFS_READY && window.CX_BIBLE_TEXT_READY && _refsLoaded && !needEnX) {
         renderXrefsFn();
       } else {
         m.body.innerHTML = '<div class="scripture-popup-loading">加载中…</div>';
         ensureBibleXrefs(function () {
           ensureBibleText(function () {
-            ensureBibleRefs(function () { ensureBibleTextEn(renderXrefsFn); });
+            ensureBibleRefs(function () {
+              if (needEnX) ensureBibleTextEn(renderXrefsFn);
+              else renderXrefsFn();
+            });
           });
         });
       }
@@ -1082,10 +1118,11 @@
   /* 渲染经文列表（支持 {N} → fn-ref, [a] → xref-ref）；
      显示文本取自训练混合数据（训练覆盖优先），整章/区间展开只从
      全本 bible-text.json（CX_BIBLE_TEXT_DATA）取节列表；
-     英文模式下经文文本优先取英文数据集（逐键回退中文），标签转英文显示 */
-  function renderVerseList(refs, contextRef, ranges, notes) {
+     lang='en' 时经文文本优先取英文数据集（逐键回退中文），标签转英文显示 */
+  function renderVerseList(refs, contextRef, ranges, notes, lang) {
     var dict = _ds().text || {};
-    var enDict = _enMode() ? window.CX_BIBLE_TEXT_EN : null;   /* 英文优先，回退中文 */
+    lang = textLangOf(lang);
+    var enDict = lang === 'en' ? window.CX_BIBLE_TEXT_EN : null;   /* 英文优先，回退中文 */
     /* 整章展开只从全本圣经 bible-text.json 里取节列表 */
     var bibleDict = window.CX_BIBLE_TEXT_DATA || dict;
     var contextBook = getBookFromRef(contextRef || '');
@@ -1111,12 +1148,12 @@
         var titleRaw = (enDict ? (enDict[titleKey] || '') : '') || dict[titleKey] || '';
         if (titleRaw) {
           return '<div class="scripture-popup-verse" data-vkey="' + esc(titleKey) + '">'
-            + '<span class="scripture-popup-ref">' + esc(_refLabel(nr)) + '</span>'
+            + '<span class="scripture-popup-ref">' + esc(_refLabel(nr, lang)) + '</span>'
             + '<span class="scripture-popup-text">' + renderVerseText(titleRaw, titleKey) + '</span>'
             + '</div>';
         }
         return '<div class="scripture-popup-verse scripture-popup-verse--missing">'
-          + '<span class="scripture-popup-ref">' + esc(_refLabel(nr)) + '</span>'
+          + '<span class="scripture-popup-ref">' + esc(_refLabel(nr, lang)) + '</span>'
           + '<span class="scripture-popup-text">（未收录标题）</span></div>';
       }
       var raw = '';
@@ -1126,13 +1163,13 @@
       if (raw && nr.slice(-2) === ':0') {
         var titleLabel0 = bk.replace(/:0$/, ':标题'); /* 诗22:0 → 诗22:标题 */
         return '<div class="scripture-popup-verse" data-vkey="' + esc(bk) + '">'
-          + '<span class="scripture-popup-ref">' + esc(_refLabel(nr)) + '</span>'
+          + '<span class="scripture-popup-ref">' + esc(_refLabel(nr, lang)) + '</span>'
           + '<span class="scripture-popup-text">' + renderVerseText(raw, bk) + '</span>'
           + '</div>';
       }
       if (raw) {
         return '<div class="scripture-popup-verse" data-vkey="' + esc(bk) + '">'
-          + '<span class="scripture-popup-ref">' + esc(_refLabel(ref)) + '</span>'
+          + '<span class="scripture-popup-ref">' + esc(_refLabel(ref, lang)) + '</span>'
           + '<span class="scripture-popup-text">' + renderVerseText(raw, bk) + '</span>'
           + '</div>';
       }
@@ -1154,7 +1191,7 @@
         }
       }
       return '<div class="scripture-popup-verse scripture-popup-verse--missing">'
-        + '<span class="scripture-popup-ref">' + esc(_refLabel(ref)) + '</span>'
+        + '<span class="scripture-popup-ref">' + esc(_refLabel(ref, lang)) + '</span>'
         + '<span class="scripture-popup-text">（未收录）</span>'
         + '</div>';
     }).join('') + noteHtml;
@@ -1278,12 +1315,12 @@
   }
 
   /* ═══════════════════════════ 弹框开关 ═══════════════════════════ */
-  function openModal(refs, labelText, ranges, notes) {
+  function openModal(refs, labelText, ranges, notes, lang) {
     var m = getModal();
     navStack = [];
     m.overlay.classList.add('scripture-popup-overlay--open');
     m.overlay.setAttribute('aria-hidden', 'false');
-    navPush({ type: 'verses', refs: refs, ranges: ranges, notes: notes,
+    navPush({ type: 'verses', refs: refs, ranges: ranges, notes: notes, lang: lang,
               label: labelText || (refs || '').replace(/,/g,'、') });
     /* navPush 内部已调用 backStack.push，无需再次 push */
   }
@@ -1353,13 +1390,14 @@
         e.preventDefault(); e.stopPropagation();
         var _ranges = readRanges(t);
         var _notes = readNotes(t);
+        var _lang = refLangOf(t);
         var overlay = document.getElementById('scripture-popup-overlay');
         var insidePopup = overlay && overlay.contains(t);
         if (insidePopup) {
-          navPush({ type: 'verses', refs: t.dataset.refs || '', ranges: _ranges, notes: _notes,
+          navPush({ type: 'verses', refs: t.dataset.refs || '', ranges: _ranges, notes: _notes, lang: _lang,
                     label: t.textContent.trim() });
         } else {
-          openModal(t.dataset.refs || '', t.textContent.replace(/^[—─\s]+/,'').trim(), _ranges, _notes);
+          openModal(t.dataset.refs || '', t.textContent.replace(/^[—─\s]+/,'').trim(), _ranges, _notes, _lang);
         }
         return;
       }
@@ -1585,6 +1623,7 @@
               ensureBibleXrefs(function () {
                 idleLoad(function () {
                   ensureBibleRefs(function () {
+                    if (!_enWanted()) return;
                     idleLoad(function () { ensureBibleTextEn(function () {}); });
                   });
                 });

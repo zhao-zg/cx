@@ -332,7 +332,7 @@
     + '(?:' + RANGE_SEP + '(?:(\\d{1,3}):(\\d{1,3})|(\\d{1,3}))(?:[ab])?)?\\s*$'
   );
   var BCH_RE = new RegExp(
-    '^\\s*(' + BOOK_TOKEN + ')?\\s*(\\d{1,3})(?:' + RANGE_SEP + '(\\d{1,3}))?\\s*$'
+    '^\\s*(' + BOOK_TOKEN + ')?\\s*(\\d{1,3})(?:[ab])?(?:' + RANGE_SEP + '(\\d{1,3})(?:[ab])?)?\\s*$'
   );
   var V_RE = new RegExp('^\\s*v{1,2}\\.\\s*(\\d{1,3})(?:[ab])?(?:' + RANGE_SEP + '(\\d{1,3})(?:[ab])?)?\\s*$');
   var V_WORD_RE = new RegExp('^\\s*verses?\\b\\.?\\s*(\\d{1,3})(?:[ab])?(?:' + RANGE_SEP + '(\\d{1,3})(?:[ab])?)?\\s*$', 'i');
@@ -501,7 +501,9 @@
   }
 
   /**
-   * 英文文本 → HTML：英文经文引用包裹为 <span class="scripture-ref" data-refs="中文引用">
+   * 英文文本 → HTML：英文经文引用包裹为
+   * <span class="scripture-ref" data-refs="中文引用" data-lang="en">
+   * data-lang="en" 供 scripture-popup.js 区分该引用应弹英文经文（英中对照模式下）。
    * ctx（可选）：中文上下文（章节读经串或归一值「创22」），用于补全破折号后省略的书卷。
    * 未匹配部分原样 HTML 转义；refs 以逗号拼接（消费端按逗号分词展开）
    */
@@ -522,7 +524,7 @@
       var refs = _parseEnSeq(m[0]);
       if (!refs.length) continue; // 防御：解析失败不动原文
       out += _escHtml(text.slice(last, m.index));
-      out += '<span class="scripture-ref" data-refs="' + _escAttr(refs.join(',')) + '">'
+      out += '<span class="scripture-ref" data-refs="' + _escAttr(refs.join(',')) + '" data-lang="en">'
         + _escHtml(m[0]) + '</span>';
       last = m.index + m[0].length;
     }

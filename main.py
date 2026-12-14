@@ -21,215 +21,40 @@ from src.generator import export_training_json, generate_search_index_from_json
 from src.bible_dict import BibleDict
 
 
-def generate_pages_middleware(config, project_root='.', output_dir=None):
-    """根据 access_time 配置生成 Cloudflare Pages Functions _middleware.js
-    
-    生成的 functions/_middleware.js 会在 wrangler pages deploy 时自动被
-    Cloudflare Pages 识别，对所有请求执行时间段/星期拦截。
-    
-    支持 daily_schedule 按天配置不同开放时间（优先级高于统一 allow_start/allow_end）。
-    支持 allow_days 限制可访问的星期。
-    内置管理员直通：前端管理面板密码验证后设 cx_admin_auth cookie → 免检。
+# 顾念微工：配置归一化 / 中间件生成的通用实现在项目根目录 sponsor_schedule.py（三端共用同一份源码）
+from sponsor_schedule import (
+    build_middleware_js,
+    normalize_sponsor_schedule,
+    sponsor_images_from_config,
+    sync_middleware,
+)
+
+
+def generate_sponsor_middleware(config, project_root='.', output_dir=None):
+    """根据 sponsor_schedule 配置生成 Cloudflare Pages Functions _middleware.js
+
+    时间窗只作用于「顾念微工」赞助二维码图片，站点其它请求（含 version.json 等检查更新接口）一律放行。
+    APK 内的二维码是本地资源，服务端中间件管不到，由前端读取 version.json 下发的
+    sponsor_schedule 自行判断（sponsor-schedule.js / theme-toggle.js / app-update.js）。
     """
-    access_time = config.get('access_time', {})
-    if not access_time or not access_time.get('enabled', False):
-        # 配置关闭时删除已有 middleware（避免残留）
-        mw_path = os.path.join(project_root, 'functions', '_middleware.js')
-        if os.path.exists(mw_path):
-            os.remove(mw_path)
-            print('✓ functions/_middleware.js 已删除（access_time 已关闭）')
-        # output 侧同样清理，防止残留旧 middleware 随部署上线
-        out_mw_path = os.path.join(output_dir, 'functions', '_middleware.js')
-        if os.path.exists(out_mw_path):
-            os.remove(out_mw_path)
-        return
-
-    start_hour = int(access_time.get('allow_start', 6))
-    end_hour   = int(access_time.get('allow_end', 23))
-    tz_offset  = int(access_time.get('timezone_offset', 8))
-    # allow_days: 可选列表 [0-6]；None/空 表示每天均可访问
-    allow_days = access_time.get('allow_days')
-    has_day_restrict = allow_days is not None and len(allow_days) > 0
-    # daily_schedule: 可选 dict { day: {start, end} }
-    daily_schedule = access_time.get('daily_schedule')
-    has_daily_schedule = daily_schedule is not None and len(daily_schedule) > 0
-    _DAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-
-    # ── 构建按天 schedule JS ────────────────────────────
-    schedule_js = ''
-    if has_daily_schedule:
-        pairs = []
-        for day in sorted(daily_schedule.keys(), key=lambda k: int(k)):
-            entry = daily_schedule[day]
-            s = int(entry.get('start', start_hour))
-            e = int(entry.get('end', end_hour))
-            pairs.append(f"  {int(day)}: [{s}, {e}]")
-        schedule_js = f'const SCHEDULE = {{\n' + ',\n'.join(pairs) + ',\n};\n'
-
-            # ── 通用伪装页（20 次点击解锁，和浏览器端伪装样式一致） ──
-    BLOCKED_HTML = (
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:40px 24px;box-sizing:border-box}.icon{font-size:64px;margin-bottom:24px;cursor:default;-webkit-tap-highlight-color:transparent;user-select:none}.title{font-size:20px;font-weight:600;color:#333;margin-bottom:12px}.sub{font-size:14px;color:#999;text-align:center;line-height:1.7;max-width:280px}</style></head><body><div class=\"icon\" id=\"t\">\ud83d\udcf1</div><div class=\"title\" id=\"ti\"></div><div class=\"sub\" id=\"su\"></div><script>(function(){var isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)&&!window.MSStream;document.getElementById(\"ti\").textContent=isIOS?\"\u6dfb\u52a0\u5230\u4e3b\u5c4f\u5e55\":\"\u8bf7\u4e0b\u8f7d APK \u79bb\u7ebf\u4f7f\u7528\";document.getElementById(\"su\").textContent=isIOS?\"\u8bf7\u53d1\u9001\u5230\u684c\u9762\u7f13\u5b58\u4f7f\u7528\uff0c\u5728\u7ebf\u7248\u5df2\u4e0d\u652f\u6301\uff0c\u8bf7\u8c05\u89e3\":\"\u8bf7\u4e0b\u8f7dAPK\u79bb\u7ebf\u4f7f\u7528\uff0c\u5728\u7ebf\u7248\u5df2\u4e0d\u652f\u6301\uff0c\u8bf7\u8c05\u89e3\";if(isIOS)document.getElementById(\"t\").textContent=\"\ud83d\udcf2\";var cnt=0,t=0;document.getElementById(\"t\").addEventListener(\"click\",function(){clearTimeout(t);cnt++;if(cnt>=20){document.cookie=\"cx_unlock=1;path=/;max-age=2592000\";try{sessionStorage.setItem(\"cx_access\",\"ok\");}catch(e){}location.reload();}else{t=setTimeout(function(){cnt=0;},999);}});})();</script></body></html>"
+    schedule = normalize_sponsor_schedule(config.get('sponsor_schedule'))
+    paths = [os.path.join(project_root, 'functions', '_middleware.js')]
+    if output_dir:
+        paths.append(os.path.join(output_dir, 'functions', '_middleware.js'))
+    return sync_middleware(
+        schedule,
+        paths,
+        image_prefix='/images/',
+        image_names=sponsor_images_from_config(config),
+        name_prefix='qr-',
+        sponsor_enabled=config.get('sponsor_enabled', True) is not False,
     )
-
-    # ── 通用 blockedResponse() 函数 ──
-    blocked_func = (
-        'const BLOCKED_HTML = ' + json.dumps(BLOCKED_HTML) + ';\n'
-        '\n'
-        'function blockedResponse() {\n'
-        '  return new Response(BLOCKED_HTML, {\n'
-        '    status: 403,\n'
-        '    headers: {\n'
-        '      "Content-Type": "text/html; charset=utf-8",\n'
-        '      "X-Maintenance": "true",\n'
-        '    },\n'
-        '  });\n'
-        '}\n'
-    )
-    # ── 通用 blockedResponse() 函数 ──
-    blocked_func = (
-        'const BLOCKED_HTML = ' + json.dumps(BLOCKED_HTML) + ';\n'
-        '\n'
-        'function blockedResponse() {\n'
-        '  return new Response(BLOCKED_HTML, {\n'
-        '    status: 403,\n'
-        '    headers: {\n'
-        '      "Content-Type": "text/html; charset=utf-8",\n'
-        '      "X-Maintenance": "true",\n'
-        '    },\n'
-        '  });\n'
-        '}\n'
-    )
-
-    # ── 管理员直通 + 20 次点击解锁 cookie 检查 ──
-    bypass_code = (
-        '\n'
-        '  // ── 更新检查等 API 路径直通（version.json / changelog.json） ──\n'
-        '  const _path = new URL(context.request.url).pathname;\n'
-        '  const _isApiPath = _path.endsWith(\'/version.json\')'
-        ' || _path.endsWith(\'/changelog.json\')'
-        ' || _path.endsWith(\'/trainings.json\')'
-        ' || _path.endsWith(\'/resource-packs.json\')'
-        ' || _path.startsWith(\'/resource-packs/\')'
-        ' || _path.startsWith(\'/vendor/\')'
-        ' || _path.endsWith(\'.apk\');\n'
-        '  if (_isApiPath) {\n'
-        '    return context.next();\n'
-        '  }\n'
-        '\n'
-        '  // ── 管理员直通（前端管理面板密码验证后设 cookie） ──\n'
-        '  const _cookies = (context.request.headers.get("Cookie") || "").split(";").map(c => c.trim());\n'
-        '  if (_cookies.some(c => c === "cx_admin_auth=1")) {\n'
-        '    return context.next();\n'
-        '  }\n'
-        '\n'
-        '  // ── 点击 20 次解锁（403 页面的 JS 累计点击后设 cookie） ──\n'
-        '  if (_cookies.some(c => c === "cx_unlock=1")) {\n'
-        '    return context.next();\n'
-        '  }\n'
-        '\n'
-    )
-
-    # ── 构建 JS 数组和星期检查代码块 ────────────────────
-    if has_day_restrict:
-        days_arr = ', '.join(str(int(d)) for d in allow_days)
-        day_code = (
-            f'const ALLOW_DAYS = [{days_arr}];\n'
-            '\n'
-        )
-        day_block_js = (
-            '  if (!ALLOW_DAYS.includes(day)) {\n'
-            '    return blockedResponse();\n'
-            '  }\n'
-            '\n'
-        )
-        day_desc = '，允许日: ' + '、'.join(_DAY_NAMES[int(d)] for d in allow_days)
-    else:
-        day_code = ''
-        day_block_js = ''
-        day_desc = '，每天均可访问'
-
-    # ── 构建小时检查代码块 ──────────────────────────────
-    if has_daily_schedule:
-        hour_check_js = (
-            '  // 按天查询开放时间\n'
-            '  const _entry = SCHEDULE[day];\n'
-            '  const _start = _entry ? _entry[0] : GLOBAL_START;\n'
-            '  const _end = _entry ? _entry[1] : GLOBAL_END;\n'
-            '  const hour = local.getUTCHours();\n'
-            '\n'
-            '  if (hour < _start || hour >= _end) {\n'
-            '    return blockedResponse();\n'
-            '  }\n'
-        )
-    else:
-        hour_check_js = (
-            '  const hour = local.getUTCHours();\n'
-            '\n'
-            '  if (hour < ALLOW_START || hour >= ALLOW_END) {\n'
-            '    return blockedResponse();\n'
-            '  }\n'
-        )
-    # ── 组装完整 JS ────────────────────────────────────
-    middle_parts = [
-        '// Cloudflare Pages Functions - 访问时间/星期控制\n'
-        '// 由 main.py 根据 config.yaml access_time 配置自动生成，请勿手动编辑\n'
-    ]
-    if has_daily_schedule:
-        middle_parts.append(f'const GLOBAL_START = {start_hour};\n')
-        middle_parts.append(f'const GLOBAL_END = {end_hour};\n')
-        middle_parts.append(schedule_js)
-    else:
-        middle_parts.append(f'const ALLOW_START = {start_hour};\n')
-        middle_parts.append(f'const ALLOW_END = {end_hour};\n')
-    middle_parts.append(f'const TZ_OFFSET = {tz_offset};\n')
-    middle_parts.append(day_code)
-    middle_parts.append(blocked_func)
-    middle_parts.append(
-        '\n'
-        'export async function onRequest(context) {\n'
-        '  const now = new Date();\n'
-        '  // 计算本地时间（UTC + TZ_OFFSET）\n'
-        '  const local = new Date(now.getTime() + TZ_OFFSET * 3600000);\n'
-        '  const day = local.getUTCDay();\n'
-        '\n'
-    )
-    middle_parts.append(bypass_code)
-    middle_parts.append(day_block_js)
-    middle_parts.append(hour_check_js)
-    middle_parts.append(
-        '\n'
-        '  return context.next();\n'
-        '}\n'
-    )
-    middleware_js = ''.join(middle_parts)
-
-    functions_dir = os.path.join(project_root, 'functions')
-    os.makedirs(functions_dir, exist_ok=True)
-    mw_path = os.path.join(functions_dir, '_middleware.js')
-    with open(mw_path, 'w', encoding='utf-8') as f:
-        f.write(middleware_js)
-
-    # 同步到 output/functions/（wrangler pages deploy output 只识别部署目录内的 functions）
-    out_functions_dir = os.path.join(output_dir, 'functions')
-    os.makedirs(out_functions_dir, exist_ok=True)
-    shutil.copy2(mw_path, os.path.join(out_functions_dir, '_middleware.js'))
-
-    # ── 打印总结信息 ────────────────────────────────────
-    if has_daily_schedule:
-        sched_desc = '，按天配置: ' + ', '.join(
-            f'{_DAY_NAMES[int(k)]} {v["start"]}:00-{v["end"]}:00'
-            for k, v in sorted(daily_schedule.items(), key=lambda x: int(x[0]))
-        )
-        print(f'✓ functions/_middleware.js 已生成（按天开放时间{sched_desc}）')
-    else:
-        print(f'✓ functions/_middleware.js 已生成（允许访问: {start_hour}:00 - {end_hour}:00 UTC+{tz_offset}{day_desc}）')
-    return mw_path
 
 
 def copy_functions(output_dir):
     """复制项目根 functions/ 的手写 Pages Functions（[[path]].js 服务端伪装拦截）到 output/functions/
 
-    注意：只拷贝 [[path]].js，不拷贝 _middleware.js（由 generate_pages_middleware 单独生成/清理）。
+    注意：只拷贝 [[path]].js，不拷贝 _middleware.js（由 generate_sponsor_middleware 单独生成/清理）。
     """
     functions_src = os.path.join('.', 'functions')
     if not os.path.exists(functions_src):
@@ -247,7 +72,7 @@ def copy_functions(output_dir):
         print(f'✓ 伪装拦截 Functions 已复制到 output/functions/（{copied} 个文件）')
 
 
-def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, sponsor_show_minutes=5, sponsor_links=None, sponsor_images=None, use_outline_fallback=False):
+def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, sponsor_show_minutes=5, sponsor_links=None, sponsor_images=None, sponsor_schedule=None, use_outline_fallback=False):
     """从配置生成 remote-config.js（URL 以 base64 存储，运行时 atob() 解码）"""
     def b64(s):
         return base64.b64encode(s.encode()).decode()
@@ -284,6 +109,8 @@ def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, 
     imgs_js = '{' + ','.join(
         f'"{k}":_d(\'{b64(img_path(v))}\')' for k, v in imgs.items() if v
     ) + '}'
+    # 顾念微工定时开放配置（前端 sponsor-schedule.js 据此判断入口/二维码是否可显示）
+    schedule_js = json.dumps(normalize_sponsor_schedule(sponsor_schedule), ensure_ascii=False, separators=(',', ':'))
 
     js = (
         "(function(){"
@@ -300,6 +127,7 @@ def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, 
         f"sponsorShowMinutes:{show_minutes_js},"
         f"sponsorLinks:{links_js},"
         f"sponsorImages:{imgs_js},"
+        f"sponsorSchedule:{schedule_js},"
         f"useOutlineFallback:{outline_fallback_js}"
         "};})();"
     )
@@ -1525,7 +1353,7 @@ def generate_main_index(config, batch_results):
     js_dir = os.path.join(output_dir, 'js')
     os.makedirs(js_dir, exist_ok=True)
     shared_js_files = [
-        'app-update.js', 'nav-stack.js', 'dev-console.js', 'theme-toggle.js',
+        'app-update.js', 'nav-stack.js', 'dev-console.js', 'sponsor-schedule.js', 'sponsor-core.js', 'theme-toggle.js',
         'bible-dict.js', 'speech.js', 'highlight.js', 'outline.js',
         'scripture-popup.js', 'toc-redirect.js', 'font-control.js',
         'search.js', 'image-utils.js', 'bookmark.js',
@@ -1553,10 +1381,11 @@ def generate_main_index(config, batch_results):
                                   config.get('sponsor_show_minutes', 5),
                                   config.get('sponsor_links', []),
                                   config.get('sponsor_images', {}),
+                                  config.get('sponsor_schedule', {}),
                                   config.get('use_outline_fallback', False))
 
-    # ── Cloudflare Pages Functions middleware（时间段访问控制）──────────────
-    generate_pages_middleware(config, project_root='.', output_dir=output_dir)
+    # ── Cloudflare Pages Functions middleware（仅顾念微工二维码定时开放）────
+    generate_sponsor_middleware(config, project_root='.', output_dir=output_dir)
 
     # ── Cloudflare Pages Functions：服务端伪装拦截 ─────────────────────────
     copy_functions(output_dir)
@@ -2066,7 +1895,10 @@ def main():
     if generate_version_file:
         try:
             print("\n生成版本信息...")
-            generate_version_file(config['output_dir'], sponsor_enabled=config.get('sponsor_enabled', True))
+            generate_version_file(config['output_dir'],
+                                  sponsor_enabled=config.get('sponsor_enabled', True),
+                                  sponsor_schedule=(normalize_sponsor_schedule(config.get('sponsor_schedule'))
+                                                    if config.get('sponsor_schedule') else None))
         except Exception as e:
             print(f"⚠ 版本信息生成失败: {e}")
     

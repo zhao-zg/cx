@@ -14,26 +14,21 @@
     window.CX._fastestServerIdx = undefined; // smartFetch 首次调用时从 localStorage 恢复
 
     // ── 服务器赞助配置覆盖 ──────────────────────────────────────────────
-    // 检查更新时从 version.json 读取 sponsor_enabled，覆盖 remote-config.js 的本地值，
-    // 实现服务端动态开关顾念微工入口（无需重新打包 APK）
+    // 检查更新时从 version.json 读取 sponsor_enabled / sponsor_schedule，
+    // 覆盖 remote-config.js 的本地值，实现服务端动态开关/定时开放顾念微工（无需重新打包 APK）
+    // 远程配置覆盖（定时开放 / 总开关 / 时长门槛 / 链接），实现见 sponsor-core.js，三端同一份
     function applyServerSponsorConfig(versionInfo) {
-        if (!versionInfo || typeof versionInfo.sponsor_enabled !== 'boolean') return;
-        if (!window.CX_SERVERS) return;
-        var serverVal = versionInfo.sponsor_enabled;
-        var localVal = window.CX_SERVERS.sponsorEnabled;
-        if (localVal === serverVal) return; // 无需变更
-        window.CX_SERVERS.sponsorEnabled = serverVal;
-        console.log('[赞助] 服务器配置覆盖: sponsorEnabled ' + localVal + ' → ' + serverVal);
-        var btn = document.getElementById('sponsorBtn');
-        if (!btn) return;
-        if (!serverVal) {
+        if (!versionInfo || !window.CX_SERVERS) return;
+        if (!window.CXSponsor || !window.CXSponsor.applySponsorConfig) return;
+        var patch = window.CXSponsor.applySponsorConfig(window.CX_SERVERS, versionInfo);
+        if (!patch) return;
+        if (patch.sponsorEnabled === false) {
             // 关闭：隐藏已显示的按钮，重置探测标记
-            btn.style.display = 'none';
-            btn.dataset.probed = '';
-        } else {
-            // 开启：重新评估是否满足显示条件
-            if (window.CX.evaluateSponsor) window.CX.evaluateSponsor();
+            var btn = document.getElementById('sponsorBtn');
+            if (btn) { btn.style.display = 'none'; btn.dataset.probed = ''; }
         }
+        // 重新评估：开启时按累计时长显示；定时窗口外会自动隐藏
+        if (window.CX.evaluateSponsor) window.CX.evaluateSponsor();
     }
 
     window.CX.getVersionInfo = function() {

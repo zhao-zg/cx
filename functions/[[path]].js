@@ -5,7 +5,7 @@
 // 放行例外（APK/App 内检查更新与跨域拉取需要，沿用 cx 现有宽清单）：
 //   version.json、changelog.json、trainings.json、resource-packs.json、
 //   resource-packs/*、vendor/*、images/qr-*（赞助二维码，App 内跨域加载）、*.apk
-// 与 access_time（_middleware.js，时间段控制）独立并存：本文件先于 _middleware.js 执行
+// 与 sponsor_schedule（_middleware.js，仅顾念微工二维码定时开放）独立并存：本文件先于 _middleware.js 执行
 
 const COOKIE_NAME = 'cx_access';
 const COOKIE_VALUE = 'ok';

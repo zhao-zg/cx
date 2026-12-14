@@ -70,11 +70,12 @@ def _save_fingerprint(output_dir, fingerprint):
         pass
 
 
-def generate_version_file(output_dir='output', app_version=None, apk_file=None, apk_size=None, sponsor_enabled=True):
+def generate_version_file(output_dir='output', app_version=None, apk_file=None, apk_size=None, sponsor_enabled=True, sponsor_schedule=None):
     """生成 version.json 文件
     
     当 trainings.json 内容与上次构建不同时，自动递增 app_config.json 版本号。
     sponsor_enabled: 是否启用赞助功能，写入 version.json 供前端检查更新时动态覆盖本地配置
+    sponsor_schedule: 顾念微工定时开放配置（normalize 后的字典），同样由前端检查更新时覆盖
     """
     
     config_file = None
@@ -143,6 +144,10 @@ def generate_version_file(output_dir='output', app_version=None, apk_file=None, 
     
     # 赞助开关：前端检查更新时据此动态隐藏/显示顾念微工入口
     version_info['sponsor_enabled'] = sponsor_enabled
+
+    # 顾念微工定时开放：前端检查更新时覆盖本地 sponsorSchedule，实现服务端动态调整时段
+    if isinstance(sponsor_schedule, dict):
+        version_info['sponsor_schedule'] = sponsor_schedule
     
     # 保存到文件
     version_file = os.path.join(output_dir, 'version.json')

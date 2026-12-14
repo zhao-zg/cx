@@ -66,6 +66,7 @@ class HTMLGenerator:
                 'nav-stack.js',
                 'image-utils.js',
                 'dev-console.js',
+                'sponsor-schedule.js',
                 'theme-toggle.js',
                 'race-fastest.js',
                 'app-update.js',

@@ -974,88 +974,29 @@
             updateServerDependentButtons(reachable);
         });
 
-        // ── 赞助按钮：按累计前台使用时长显示 ──────────────────────────────
-        // 显示条件：sponsorEnabled 开启，且累计前台活跃时长 ≥ sponsorShowMinutes 分钟。
+        // ── 顾念微工：按累计前台使用时长显示（通用逻辑见 sponsor-core.js，三端同一份）──
+        // 显示条件：sponsorEnabled 开启、处于开放时间窗，且累计前台活跃时长 ≥ sponsorShowMinutes 分钟。
         // 活跃时长按「页面可见才计时」累计（切后台/锁屏暂停），非墙钟时间。
         window.CX = window.CX || {};
-
-        // 全局活跃时长跟踪器（只初始化一次，供每次打开设置面板复用）
-        if (!window.CX.activeTimeTracker) {
-            window.CX.activeTimeTracker = (function() {
-                var KEY = 'cx_active_ms';
-                var start = null; // 当前前台会话的起始时间戳（内存），null 表示处于后台
-
-                function loadTotal() {
-                    try { return parseInt(localStorage.getItem(KEY) || '0', 10) || 0; }
-                    catch(e) { return 0; }
-                }
-                function saveTotal(ms) {
-                    try { localStorage.setItem(KEY, String(ms)); } catch(e) {}
-                }
-                function onVisible() {
-                    if (start === null) start = Date.now();
-                }
-                function onHidden() {
-                    if (start === null) return;
-                    var added = Date.now() - start;
-                    start = null;
-                    saveTotal(loadTotal() + added);
-                }
-
-                // 累计前台时长（含当前仍在进行的会话）
-                function getActiveMs() {
-                    var total = loadTotal();
-                    if (start !== null) total += (Date.now() - start);
-                    return total;
-                }
-
-                // 初始化：若当前可见则开始计时
-                if (document.visibilityState !== 'hidden') onVisible();
-                document.addEventListener('visibilitychange', function() {
-                    if (document.hidden) onHidden();
-                    else onVisible();
-                });
-                // 切后台/卸载兜底保存
-                window.addEventListener('pagehide', onHidden);
-                window.addEventListener('beforeunload', onHidden);
-
-                return { getActiveMs: getActiveMs, onVisible: onVisible, onHidden: onHidden };
-            })();
+        if (!window.CX.sponsor) {
+            window.CX.sponsor = window.CXSponsor.createSponsor({
+                servers: function() { return window.CX_SERVERS || {}; },
+                entryId: 'sponsorBtn',
+                entryDisplay: 'inline-flex',
+                closeId: 'cxSponsorClose',
+                activeKey: 'cx_active_ms',
+                linkClass: 'cx-sponsor-link',
+                linksClass: 'cx-sponsor-links',
+                onOpen: function() { showSponsorDialog(); }
+            });
+            window.CX.activeTimeTracker = window.CX.sponsor.tracker;
+            window.CX.isSponsorOpen = function() { return window.CX.sponsor.isOpen(); };
+            window.CX.sponsorEntryVisible = function() { return window.CX.sponsor.entryVisible(); };
+            window.CX.evaluateSponsor = function() { window.CX.sponsor.evaluate(); };
+            window.CX.sponsor.start();
+        } else {
+            window.CX.sponsor.evaluate();
         }
-
-        (function() {
-            // 统一评估入口（幂等）：动态获取当前 DOM 按钮，防止重复 init 后旧按钮 detached。
-            // 触发点：初始化 / 切回前台 / 打开设置面板（toggleThemePanel 内调用）。
-            window.CX.evaluateSponsor = function() {
-                var btn = document.getElementById('sponsorBtn');
-                if (!btn) return;
-                // 读取配置（remote-config.js 注入），缺省默认 5 分钟
-                var cfg = window.CX_SERVERS || {};
-                if (cfg.sponsorEnabled === false) return;   // 配置关闭则永不显示
-                if (btn.dataset.probed) return;
-                var showMinutes = (typeof cfg.sponsorShowMinutes === 'number' && cfg.sponsorShowMinutes > 0)
-                    ? cfg.sponsorShowMinutes : 5;
-                var thresholdMs = showMinutes * 60 * 1000;
-                if (window.CX.activeTimeTracker && window.CX.activeTimeTracker.getActiveMs() >= thresholdMs) {
-                    btn.dataset.probed = '1';
-                    btn.style.display = 'inline-flex';
-                    btn.addEventListener('click', showSponsorDialog);
-                }
-            };
-
-            // 立即评估一次
-            window.CX.evaluateSponsor();
-
-            // 切回前台时再评估（全局去重：SPA 多次 init 只注册一个监听）
-            if (!window.CX._sponsorVisBound) {
-                window.CX._sponsorVisBound = true;
-                document.addEventListener('visibilitychange', function() {
-                    if (!document.hidden) window.CX.evaluateSponsor();
-                });
-            }
-        })();
-
-
 
         // ── 安卓离线 APK（Android 浏览器，非 Capacitor，所有页面可用）──
         var apkBtn = document.getElementById('androidApkBtn');
@@ -1592,20 +1533,14 @@
 
     // 赞助对话框
     function showSponsorDialog() {
+        // 定时开放：窗口外不弹框（入口本应隐藏，此处为二次防护）
+        if (window.CX.isSponsorOpen && !window.CX.isSponsorOpen()) return;
         var SPONSOR_SERVERS = (window.CX_SERVERS && window.CX_SERVERS.cloudflare) || [];
-        var SPONSOR_LINKS = (window.CX_SERVERS && window.CX_SERVERS.sponsorLinks) || [];
         var SPONSOR_IMAGES = (window.CX_SERVERS && window.CX_SERVERS.sponsorImages) || {};
         // 兜底：remote-config 未下发图片路径时用旧路径（兼容老版本配置）
         var imgFiles = { wx: SPONSOR_IMAGES.wx || 'images/zanzhu-wx.png', zfb: SPONSOR_IMAGES.zfb || 'images/zanzhu-zfb.jpg' };
-
-        // 构建外部链接 HTML（只渲染一个按钮；点击时对全部配置链接竞速探测，自动打开首个可达者）
-        var linksHtml = '';
-        if (SPONSOR_LINKS.length) {
-            linksHtml = '<div class="cx-sponsor-links">' +
-                '<button class="cx-sponsor-link" data-link-idx="0">' +
-                '<span>🔗</span><span>' + (SPONSOR_LINKS[0].text || '外部链接') + '</span></button>' +
-                '</div>';
-        }
+        // 底部快捷链接：多链接 HEAD 竞速择优跳转（sponsor-core.js 统一实现）
+        var linksHtml = window.CX.sponsor.linksHtml();
 
         var dlg = window.CX.openDialog({
             id: 'cxSponsorMask',
@@ -1638,8 +1573,9 @@
             }
             // 外部链接点击：多链接竞速择优跳转
             var linkBtn = t.closest ? t.closest('.cx-sponsor-link') : (t.classList.contains('cx-sponsor-link') ? t : null);
-            if (linkBtn && linkBtn.dataset.linkIdx != null) {
-                openSponsorLink(parseInt(linkBtn.dataset.linkIdx, 10));
+            if (linkBtn && linkBtn.dataset.idx != null) {
+                e.preventDefault();
+                window.CX.sponsor.openLink(parseInt(linkBtn.dataset.idx, 10));
             }
         });
 
@@ -1660,42 +1596,10 @@
                         });
                     },
                     onError: function() {
-                        // 所有服务器图片均加载失败，隐藏按钮避免再次点击
-                        var sponsorBtn = document.getElementById('sponsorBtn');
-                        if (sponsorBtn) sponsorBtn.style.display = 'none';
+                        // 全部服务器加载失败：入口显隐交给 evaluateSponsor 统一管理，此处不额外隐藏
                     }
                 }
             );
-        }
-
-        // 外部链接竞速跳转：多链接并发 HEAD 探测，首个可达者获胜；全部不可达时回退到第一个 URL 直接打开
-        function openSponsorLink(linkIdx) {
-            if (linkIdx < 0 || linkIdx >= SPONSOR_LINKS.length) return;
-            var targetUrl = SPONSOR_LINKS[linkIdx].url;
-            if (!targetUrl) return;
-            // 单链接直接打开
-            if (SPONSOR_LINKS.length === 1) {
-                window.open(targetUrl, '_blank');
-                return;
-            }
-            // 多链接：用 raceFastest HEAD 竞速，首个可达者获胜
-            var urls = SPONSOR_LINKS.map(function(l) { return l.url; }).filter(Boolean);
-            if (window.CX && window.CX.raceFastest) {
-                window.CX.raceFastest(urls, {
-                    fetchOptions: { method: 'HEAD', cache: 'no-cache' },
-                    timeout: 5000,
-                    logPrefix: '[赞助链接]',
-                    validate: function(r) { return r.ok; }
-                }).then(function(result) {
-                    window.open(result.url, '_blank');
-                }).catch(function() {
-                    // 全部不可达，回退到第一个 URL 直接打开
-                    window.open(targetUrl, '_blank');
-                });
-            } else {
-                // 无 raceFastest 时直接打开点击的链接
-                window.open(targetUrl, '_blank');
-            }
         }
 
         // 初始加载微信
