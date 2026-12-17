@@ -47,6 +47,30 @@ MEDIA_DOC_TYPES = ('ppt', 'pdf', 'video', 'audio', 'image', 'doc')
 NOTION_TOKEN = os.getenv('NOTION_TOKEN', 'v03%3AeyJhbGciOiJkaXIiLCJraWQiOiJwcm9kdWN0aW9uOnRva2VuLXYzOjIwMjQtMTEtMDciLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0..ST-Isd0_hRgIVz7FFliobA.gJdJhpEgvTHQWQlAsMENC6E1LAB46Y94LlziqE6Z6II-KTUv8X2ywrq_7hioHPSXzDFLGje9Uggd3jl5MfOUho8C8O8IiscKqogJJZQICwypZXQs3Yuev7J_5ta95u43Plfqsnp6NNaNKh2UeFNsO32ep3mCSOglmnSMb94yRaI6xhTnyRZq9V7RTPGrVaPNbpaIr3fRJtH3NQ5eFTyDgrg7hTBX6Lpcn5hv3R7ECan8SSn1ZSHRFoXNpxYNXKx56RWF-BxdpwAz0bITzdCBJJXn54AmbaQqP_YJh1i7sPFJIcGX_9Hq_cRDR74fbjKh3GKHO14ZpOQVE41WpwMMVhMt-HDvwJUwRadBYRTHdTE.4GPzA8xpek2Et5k0lTbQyFJdszLayX0L5pVKDlsRzVw')
 SIGNED_URL_CACHE: Dict[str, str] = {}
 
+# ── 块类型常量（process_resource_page / scan_page_for_pdb 共用）─────────────
+# Notion API: header(h1), sub_header(h2), sub_sub_header(h3) — legacy
+# Notion API: header_1~header_6 — newer pages
+# Notion DOM: notion-header_4-block → API type "header_4" (renders as h5)
+HEADING_TYPES = frozenset({
+    'header', 'sub_header', 'sub_sub_header',
+    'sub_sub_sub_header',  # h4 (legacy)
+    'header_1', 'header_2', 'header_3',
+    'header_4', 'header_5', 'header_6',
+})
+# 可能包裹文件的容器类型
+CONTAINER_TYPES = frozenset({'bulleted_list', 'numbered_list', 'toggle', 'toggle_heading'})
+
+
+def is_collapsible_heading(btype: Optional[str], value: Dict[str, Any]) -> bool:
+    """判断是否为折叠标题（toggle heading）。
+
+    Notion 折叠标题的 API type 仍是 sub_sub_header / header_N 等普通 heading，
+    但带 content 子块（网页渲染为可折叠分区）。2026-06 起训练资源（打包 zip）
+    挂在折叠标题下，不递归 content 子块会整批漏扫。
+    普通标题不带 content，此判据安全。
+    """
+    return btype in HEADING_TYPES and bool(value.get('content'))
+
 try:
     from playwright.sync_api import Error, sync_playwright
     PLAYWRIGHT_AVAILABLE = True
@@ -290,17 +314,32 @@ def scan_page_for_pdb(session: requests.Session, page: Dict[str, str]) -> List[D
         block_type = value.get('type')
         if block_type == 'file':
             collect_file(block, documents, 'pdb')
-        elif block_type in ('bulleted_list', 'numbered_list', 'toggle', 'toggle_heading'):
-            # 递归遍历容器
-            _scan_container_for_pdb(blocks, value, documents, depth=0)
+        elif block_type in CONTAINER_TYPES or is_collapsible_heading(block_type, value):
+            # 递归遍历容器 / 折叠标题（与 process_resource_page 保持一致；
+            # 折叠标题孙块懒加载由 _scan_container_for_pdb 下钻补载）
+            _scan_container_for_pdb(blocks, value, documents, depth=0, session=session)
 
     return documents.get('pdb', [])
 
 
-def _scan_container_for_pdb(blocks, value, documents, depth=0):
-    """递归扫描容器中的 PDB 文件。"""
+def _scan_container_for_pdb(blocks, value, documents, depth=0, session=None):
+    """递归扫描容器中的 PDB 文件。
+
+    折叠标题（heading + content）的孙块不随页面 loadPageChunk 返回
+    （Notion 懒加载），缺失时以该块 id 下钻单独请求（与
+    process_resource_page._collect_from_block 的下钻逻辑同构）。
+    """
     if depth > 10:
         return
+    # 孙块缺失（懒加载）时以该块 id 下钻补载
+    missing = [cid for cid in (value.get('content') or []) if cid not in blocks]
+    if missing and value.get('id'):
+        time.sleep(1.0)  # 下钻限速，降低 429 概率
+        sub = load_page_blocks(session, value['id'])
+        if sub:
+            merged = dict(blocks)
+            merged.update(sub)
+            blocks = merged
     for item_id in value.get('content', []):
         child_block = blocks.get(item_id)
         if not child_block:
@@ -309,8 +348,8 @@ def _scan_container_for_pdb(blocks, value, documents, depth=0):
         child_type = child_val.get('type')
         if child_type == 'file':
             collect_file(child_block, documents, 'pdb')
-        elif child_type in ('bulleted_list', 'numbered_list', 'toggle', 'toggle_heading'):
-            _scan_container_for_pdb(blocks, child_val, documents, depth + 1)
+        elif child_type in CONTAINER_TYPES or is_collapsible_heading(child_type, child_val):
+            _scan_container_for_pdb(blocks, child_val, documents, depth + 1, session)
 
 
 def find_motto_pages(session: requests.Session, training: Dict[str, str]) -> Optional[Dict[str, str]]:
@@ -332,37 +371,40 @@ def process_resource_page(session: requests.Session, resource: Dict[str, str],
     documents = {'经文': [], '听抄': [], '晨兴': [], 'pdb': [], 'zip': [], 'epub': []}
     current_section = '经文'
 
-    # 所有已知的 heading 类型（h1-h6 的各种命名）
-    # Notion API: header(h1), sub_header(h2), sub_sub_header(h3) — legacy
-    # Notion API: header_1~header_6 — newer pages
-    # Notion DOM: notion-header_4-block → API type "header_4" (renders as h5)
-    HEADING_TYPES = {
-        'header', 'sub_header', 'sub_sub_header',
-        'sub_sub_sub_header',  # h4 (legacy)
-        'header_1', 'header_2', 'header_3',
-        'header_4', 'header_5', 'header_6',
-    }
+    def _collect_from_block(block, section, depth=0, blocks_map=None):
+        """递归遍历 block 及其嵌套容器，收集文件。
 
-    # 可能包裹文件的容器类型
-    CONTAINER_TYPES = {'bulleted_list', 'numbered_list', 'toggle', 'toggle_heading'}
-
-    def _collect_from_block(block, section, depth=0):
-        """递归遍历 block 及其嵌套容器，收集文件。"""
+        blocks_map 为当前层可用的块表（默认页面加载结果）。折叠标题
+        （heading + content）的孙块不随页面 loadPageChunk 返回（Notion
+        懒加载），缺失时以该块 id 下钻单独请求。
+        """
         if not block or depth > 10:
             return
+        if blocks_map is None:
+            blocks_map = blocks
         val = block.get('value', {})
         btype = val.get('type')
         if btype == 'file':
             collect_file(block, documents, section, row_context=row_context)
-        elif btype in CONTAINER_TYPES:
+            return
+        if btype in CONTAINER_TYPES or is_collapsible_heading(btype, val):
+            # 容器（toggle/列表）或折叠标题（带 content 的 heading 块）
             container_title = get_block_title(block)
             container_section = classify_document_type(container_title) if container_title else section
             if container_title and depth < 2:
                 print(f"    [DEBUG] {'  ' * depth}容器: {container_title}, classified={container_section}")
+            child_map = blocks_map
+            missing = [cid for cid in (val.get('content') or []) if cid not in blocks_map]
+            if missing:
+                # 孙块未随页面加载返回（loadPageChunk 只含页面+直接子块；
+                # 2026-06 起折叠标题下的打包 zip 是懒加载）：以该块 id 下钻
+                print(f"    [DEBUG] {'  ' * depth}下钻加载「{container_title or btype}」的 {len(missing)} 个懒加载子块")
+                time.sleep(1.0)  # 下钻限速，降低 429 概率
+                child_map = load_page_blocks(session, val.get('id'))
             for child_id in val.get('content', []):
-                child_block = blocks.get(child_id)
+                child_block = child_map.get(child_id) or blocks_map.get(child_id)
                 if child_block:
-                    _collect_from_block(child_block, container_section, depth + 1)
+                    _collect_from_block(child_block, container_section, depth + 1, child_map)
 
     for child_id in get_children(blocks, resource['id']):
         block = blocks.get(child_id)
@@ -382,6 +424,11 @@ def process_resource_page(session: requests.Session, resource: Dict[str, str],
             if new_section != '经文' or any(kw in section_title for kw in ['经文', 'verses', '纲目附']):
                 current_section = new_section
                 print(f"    [DEBUG] 切换分区: {section_title} -> {current_section}")
+            # 折叠标题：分区切换后仍需递归收集 content 里的文件（2026-06 起
+            # 打包 zip 挂在折叠标题下，懒加载孙块由 _collect_from_block 下钻）
+            if get_children(blocks, child_id):
+                print(f"    [DEBUG] 折叠标题 {section_title} 带子块，递归收集")
+                _collect_from_block(block, current_section)
             continue
 
         if block_type in CONTAINER_TYPES:
@@ -1566,6 +1613,107 @@ def save_file_from_request(request, url: str, override_name: Optional[str], outp
         print(f"Playwright 已下载：{target}")
 
 
+# 浏览器可执行文件覆盖（NOTION_BROWSER_EXECUTABLE）：
+# Playwright 默认下载的 headless shell 缺失时（如下载中断/受限环境），
+# 可指定本机已有的完整版 Chromium chrome.exe 路径；CI 未设置时行为不变。
+BROWSER_EXECUTABLE = os.getenv('NOTION_BROWSER_EXECUTABLE') or None
+
+
+def _launch_chromium(p):
+    if BROWSER_EXECUTABLE:
+        print(f"使用指定浏览器: {BROWSER_EXECUTABLE}")
+        return p.chromium.launch(headless=True, executable_path=BROWSER_EXECUTABLE)
+    return p.chromium.launch(headless=True)
+
+
+def _page_interactive(page) -> bool:
+    """页面是否水合为交互版（有 button 元素）。
+
+    Notion 公开站有两条渲染路径：完整水合版（文件卡片为 button、
+    可点击下载）与 SSR 静态版（无 button，仅展示）。自动化浏览器
+    偶尔被判定为低性能客户端（PageLoader: loserAborted）只给 SSR 版。
+    """
+    try:
+        return page.evaluate('document.querySelectorAll("button").length') > 0
+    except Exception:
+        return False
+
+
+def wait_for_interactive_page(page, timeout_s: int = 60) -> bool:
+    """轮询等待页面水合为交互版，期间滚动触发懒渲染。
+
+    Notion 渲染是渐进式的：SSR HTML 先出，JS 接管与虚拟列表渲染
+    较慢；实测滚动能触发文件卡片渲染（SSR 版等待 45s 无按钮、
+    滚动后即可点击）。每 5 秒滚动一轮直到出现 button。
+    """
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if _page_interactive(page):
+            return True
+        scroll_full_page(page)
+        if _page_interactive(page):
+            return True
+        time.sleep(3)
+    return _page_interactive(page)
+
+
+def expand_collapsed_toggles(page) -> None:
+    """展开所有折叠标题（toggle heading）：折叠内容不在 DOM 中，
+    文件卡片按钮找不到（2026-06 起资源 zip 挂折叠标题下）。
+    按钮展开后 accessible name 变 Close，不会重复点。
+    """
+    try:
+        opens = page.get_by_role('button', name='Open')
+        for i in range(opens.count()):
+            try:
+                opens.nth(i).click(timeout=3000)
+                time.sleep(0.4)
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+
+def scroll_full_page(page) -> None:
+    """步进滚动触发虚拟列表全量渲染。"""
+    try:
+        h = page.evaluate("document.body.scrollHeight")
+        for y in range(0, h + 2000, 2000):
+            page.evaluate(f"window.scrollTo(0, {y})")
+            time.sleep(0.2)
+        page.evaluate("window.scrollTo(0, 0)")
+        time.sleep(0.8)
+    except Exception:
+        pass
+
+
+def click_file_download(page, filename: str):
+    """点击文件卡片触发下载，返回下载对象或 None。
+
+    2026-06 起公开站水合后文件卡片是 <button>（非旧版 <a> 标签），
+    优先按 accessible name 匹配 button；旧 DOM 场景回退 text 选择器。
+    """
+    candidates = [
+        ('role-button', lambda: page.get_by_role('button', name=filename).first),
+        ('text', lambda: page.locator(f'text={filename}').first),
+        ('a-has-text', lambda: page.locator(f'a:has-text("{filename}")').first),
+    ]
+    for label, get_locator in candidates:
+        try:
+            locator = get_locator()
+            if locator.count() == 0:
+                continue
+            locator.scroll_into_view_if_needed()
+            time.sleep(0.4)
+            with page.expect_download(timeout=25000) as dl_info:
+                locator.click(timeout=8000, force=True)
+            return dl_info.value
+        except Exception as e:
+            print(f"    点击下载（{label}）失败: {str(e)[:70]}")
+            continue
+    return None
+
+
 def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
     """Download all documents using Playwright (primary download method)."""
     if not all_docs:
@@ -1586,7 +1734,7 @@ def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
         docs_by_resource[doc['resource_id']].append(doc)
     
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = _launch_chromium(p)
         context = browser.new_context(accept_downloads=True)
         
         # 注入 token_v2 认证 cookie — Notion 文件下载必须认证
@@ -1604,23 +1752,13 @@ def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
             print(f"\n访问资源页面: {resource_url}")
             try:
                 page.goto(resource_url, wait_until='domcontentloaded', timeout=60000)
-                # 等待页面内容加载完成
                 page.wait_for_load_state('domcontentloaded')
-                # 额外等待确保所有内容渲染
-                time.sleep(5)
-                print("页面加载完成，开始下载...")
-                # 主动步进滚动一轮：Notion 虚拟列表懒渲染，未滚动到的文件块
-                # 不在 DOM 中，策略 1 点击下载会 count()==0（如 pdb & epub 分区
-                # 靠后的文件），滚动到底再回顶触发全量渲染
-                try:
-                    page_height = page.evaluate("document.body.scrollHeight")
-                    for y in range(0, page_height + 2000, 2000):
-                        page.evaluate(f"window.scrollTo(0, {y})")
-                        time.sleep(0.3)
-                    page.evaluate("window.scrollTo(0, 0)")
-                    time.sleep(1)
-                except Exception:
-                    pass
+                # 等待水合为交互版（边等边滚触发懒渲染）
+                if not wait_for_interactive_page(page, timeout_s=60):
+                    print("[WARN] 页面未水合为交互版（Notion SSR/loser 降级），点击下载可能失败")
+                # 展开折叠标题 + 再滚动一轮（展开会新增内容，需重新触发渲染）
+                expand_collapsed_toggles(page)
+                scroll_full_page(page)
             except Exception as e:
                 print(f"访问页面失败: {e}")
                 total_failed += len(docs)
@@ -1650,188 +1788,65 @@ def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
                     print(f"  文件已存在: {filename}, 检查MD5...")
                     existing_md5 = calculate_file_md5(target_path)
                     try:
-                        # 尝试下载到临时目录
-                        selectors = [
-                            f"a:text-is('{original_filename}')",
-                            f"text={original_filename}",
-                            f"a:has-text('{original_filename}')",
-                        ]
-                        
-                        temp_downloaded = False
-                        for selector in selectors:
-                            try:
-                                locator = page.locator(selector).first
-                                if locator.count() == 0:
-                                    continue
-                                locator.scroll_into_view_if_needed()
-                                time.sleep(0.5)
-                                with page.expect_download(timeout=20000) as download_info:
-                                    locator.click(timeout=5000, force=True)
-                                
-                                download = download_info.value
-                                download.save_as(temp_path)
-                                temp_downloaded = True
-                                break
-                            except Exception:
-                                continue
-                        
-                        if temp_downloaded:
+                        dl = click_file_download(page, original_filename)
+                        if dl is not None:
+                            dl.save_as(temp_path)
                             new_md5 = calculate_file_md5(temp_path)
                             if existing_md5 == new_md5:
                                 print(f"  [OK] MD5相同，跳过: {filename}")
-                                temp_path.unlink()  # 删除临时文件
+                                temp_path.unlink()
                                 total_success += 1
                                 continue
-                            else:
-                                print(f"  MD5不同，从临时目录移动到resource: {filename}")
-                                shutil.move(str(temp_path), str(target_path))
-                                print(f"  [OK] 已更新：{target_path}")
-                                # ZIP/EPUB 等文件下载后检查/解压
-                                process_downloaded_file(target_path, doc['doc_type'])
-                                total_success += 1
-                                continue
-                        else:
-                            print(f"  临时下载失败，保留现有文件")
+                            print(f"  MD5不同，从临时目录移动到resource: {filename}")
+                            shutil.move(str(temp_path), str(target_path))
+                            print(f"  [OK] 已更新：{target_path}")
+                            process_downloaded_file(target_path, doc['doc_type'])
                             total_success += 1
                             continue
+                        print(f"  临时下载失败，保留现有文件")
+                        total_success += 1
+                        continue
                     except Exception as e:
                         print(f"  MD5校验失败: {e}, 保留现有文件")
                         if temp_path.exists():
                             temp_path.unlink()
                         total_success += 1
                         continue
-                
+
                 try:
                     print(f"  准备下载: {original_filename}")
                     downloaded = False
 
-                    # 策略1: 点击页面元素触发下载
-                    # 先滚动到元素可见区域
-                    selectors = [
-                        f"a:text-is('{original_filename}')",
-                        f"text={original_filename}",
-                        f"a:has-text('{original_filename}')",
-                    ]
-                    for selector in selectors:
-                        try:
-                            locator = page.locator(selector).first
-                            if locator.count() == 0:
-                                continue
-                            print(f"  找到元素（{selector[:50]}），滚动到可见并点击...")
-                            locator.scroll_into_view_if_needed()
-                            time.sleep(0.5)
-                            with page.expect_download(timeout=20000) as download_info:
-                                locator.click(timeout=5000, force=True)
-                            dl = download_info.value
-                            dl.save_as(temp_path)
-                            shutil.move(str(temp_path), str(target_path))
-                            print(f"  [OK] 点击下载成功：{target_path}")
-                            # ZIP/EPUB 等文件下载后检查/解压
-                            process_downloaded_file(target_path, doc['doc_type'])
-                            total_success += 1
-                            downloaded = True
-                            break
-                        except Exception as e:
-                            print(f"  选择器 {selector[:30]}... 失败: {str(e)[:60]}")
-                            continue
+                    # 唯一有效策略：点击文件卡片触发下载。
+                    # （旧 attachment URL / getSignedUrls 端点已下线（404）；
+                    #   file.notion.com 签名 URL 由页面 JS 生成，无法脱离
+                    #   水合页面构造。）
+                    dl = click_file_download(page, original_filename)
+                    if dl is None:
+                        # 重试一次：等待水合/展开/滚动后再点（渐进渲染下
+                        # 首次点击可能早于卡片渲染完成）
+                        wait_for_interactive_page(page, timeout_s=20)
+                        expand_collapsed_toggles(page)
+                        scroll_full_page(page)
+                        dl = click_file_download(page, original_filename)
+                    if dl is not None:
+                        dl.save_as(temp_path)
+                        shutil.move(str(temp_path), str(target_path))
+                        print(f"  [OK] 点击下载成功：{target_path}")
+                        process_downloaded_file(target_path, doc['doc_type'])
+                        total_success += 1
+                        downloaded = True
 
                     if not downloaded:
-                        # 策略2: 通过 Notion 附件 URL 直接导航
-                        attachment_url = (
-                            f"https://www.notion.so/attachment/{doc['file_id']}/"
-                            f"{quote(original_filename)}?table=block&id={doc.get('block_id', '')}&cache=v2"
-                        )
-                        print(f"  尝试附件URL导航下载...")
-                        try:
-                            resp = page.goto(attachment_url, wait_until='load', timeout=30000)
-                            if resp and resp.status == 200:
-                                # 如果返回了文件内容（非HTML页面），直接保存
-                                content_type = resp.headers.get('content-type', '')
-                                if 'html' not in content_type:
-                                    body = resp.body()
-                                    target_path.write_bytes(body)
-                                    size_kb = len(body) / 1024
-                                    print(f"  [OK] 附件URL响应成功: {target_path} ({size_kb:.1f} KB)")
-                                    # ZIP/EPUB 等文件下载后检查/解压
-                                    process_downloaded_file(target_path, doc['doc_type'])
-                                    total_success += 1
-                                    downloaded = True
-                                else:
-                                    print(f"  附件URL返回HTML页面 (非文件)")
-                            elif resp:
-                                print(f"  附件URL响应状态: {resp.status}")
-                        except Exception as e:
-                            print(f"  附件URL导航失败: {str(e)[:80]}")
-                        finally:
-                            # 回到资源页面
-                            if downloaded:
-                                try:
-                                    page.goto(resource_url, wait_until='domcontentloaded')
-                                    time.sleep(3)
-                                except Exception:
-                                    pass
-                            else:
-                                try:
-                                    page.goto(resource_url, wait_until='domcontentloaded')
-                                    time.sleep(2)
-                                except Exception:
-                                    pass
-
-                    if not downloaded:
-                        # 策略3: 签名 URL 兜底
-                        print(f"  尝试签名URL...")
-                        signed_url = fetch_signed_url_from_request(context.request, doc['file_id'])
-                        if signed_url:
-                            try:
-                                response = context.request.get(signed_url)
-                                if response.status == 200:
-                                    new_content = response.body()
-                                    target_path.write_bytes(new_content)
-                                    size_kb = len(new_content) / 1024
-                                    print(f"  [OK] 签名URL下载成功: {target_path} ({size_kb:.1f} KB)")
-                                    # ZIP/EPUB 等文件下载后检查/解压
-                                    process_downloaded_file(target_path, doc['doc_type'])
-                                    total_success += 1
-                                    downloaded = True
-                                else:
-                                    print(f"  签名URL下载失败 ({response.status})")
-                            except Exception as e:
-                                print(f"  签名URL下载异常: {e}")
-
-                    if not downloaded:
-                        # 策略4: 提取浏览器 Cookie，用 requests 直接下载
-                        print(f"  尝试Cookie+requests下载...")
-                        try:
-                            cookies = context.cookies()
-                            cookie_str = '; '.join(f"{c['name']}={c['value']}" for c in cookies)
-                            dl_session = requests.Session()
-                            dl_session.headers.update({
-                                'Cookie': cookie_str,
-                                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                            })
-                            # 尝试附件 URL
-                            resp = dl_session.get(attachment_url, allow_redirects=True, timeout=60)
-                            if resp.status_code == 200 and len(resp.content) > 1024:
-                                target_path.write_bytes(resp.content)
-                                size_kb = len(resp.content) / 1024
-                                print(f"  [OK] Cookie+requests下载成功: {target_path} ({size_kb:.1f} KB)")
-                                # ZIP/EPUB 等文件下载后检查/解压
-                                process_downloaded_file(target_path, doc['doc_type'])
-                                total_success += 1
-                                downloaded = True
-                            else:
-                                print(f"  Cookie+requests下载失败 (status={resp.status_code}, size={len(resp.content)})")
-                        except Exception as e:
-                            print(f"  Cookie+requests下载异常: {str(e)[:80]}")
-
-                    if not downloaded:
-                        print(f"  所有方法都失败，跳过")
                         total_failed += 1
-                    
+                        print(f"  [FAIL] 点击下载失败: {original_filename}")
+                        print(f"         （页面未水合为交互版，或元素未渲染。")
+                        print(f"          Notion 旧附件端点已下线，无 requests 兜底路径。）")
+
                 except Exception as e:
                     print(f"  下载失败 {filename}: {e}")
                     total_failed += 1
-                
+
                 time.sleep(1)
         
         browser.close()
