@@ -19,6 +19,9 @@
     // 远程配置覆盖（定时开放 / 总开关 / 时长门槛 / 链接），实现见 sponsor-core.js，三端同一份
     function applyServerSponsorConfig(versionInfo) {
         if (!versionInfo || !window.CX_SERVERS) return;
+        if (window.CXUsage && window.CXUsage.applyUsageStatsConfig) {
+            window.CXUsage.applyUsageStatsConfig(window.CX_SERVERS, versionInfo);
+        }
         if (!window.CXSponsor || !window.CXSponsor.applySponsorConfig) return;
         var patch = window.CXSponsor.applySponsorConfig(window.CX_SERVERS, versionInfo);
         if (!patch) return;

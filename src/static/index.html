@@ -178,10 +178,13 @@
     <button type="button" id="backToTop" aria-label="回到顶部" title="回到顶部">↑</button>
 
     <!-- 脚本 -->
+    <!-- 构建注入 APP_VERSION（generate_version.py 替换），供使用统计等模块读取 -->
+    <script>/* CX_APP_VERSION_INJECT */</script>
     <script src="js/image-utils.js"></script>
     <script src="js/remote-config.js"></script>
     <script src="js/sponsor-schedule.js"></script>
   <script src="js/sponsor-core.js"></script>
+    <script src="js/usage-stats-core.js"></script>
     <script src="js/race-fastest.js"></script>
     <script src="vendor/localforage.min.js"></script>
     <script src="js/dev-console.js"></script>
@@ -229,7 +232,7 @@
         './js/ref-detector.js','./js/training-enricher.js','./js/router.js','./js/bilingual.js','./js/renderer.js',
         './js/dev-console.js','./js/theme-toggle.js','./js/search.js','./js/speech.js',
         './js/outline.js','./js/scripture-popup.js','./js/image-utils.js',
-        './js/remote-config.js','./js/sponsor-schedule.js','./js/sponsor-core.js','./js/nav-stack.js','./js/race-fastest.js',
+        './js/remote-config.js','./js/sponsor-schedule.js','./js/sponsor-core.js','./js/usage-stats-core.js','./js/nav-stack.js','./js/race-fastest.js',
         './js/bible-dict.js','./js/highlight.js','./js/bookmark.js',
         './js/txt-importer.js','./js/resource-pack.js',
         './vendor/localforage.min.js','./vendor/jszip.min.js',
@@ -1093,6 +1096,24 @@
                 if(window.CXRouter)window.CXRouter.start();
             });
         }
+    })();
+    </script>
+    <!-- 匿名使用统计：仅当构建/远程配置开启时上报；本地开发自动跳过 -->
+    <script>
+    (function(){
+        function startUsageStats(){
+            if(!window.CXUsage||typeof window.CXUsage.start!=='function')return;
+            try{
+                window.CXUsage.start({
+                    app:'cx',
+                    servers:window.CX_SERVERS,
+                    version:window.CX_APP_VERSION||'',
+                    root:window.CX_ROOT||'./'
+                });
+            }catch(e){}
+        }
+        if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startUsageStats);
+        else startUsageStats();
     })();
     </script>
     <!-- 阅读进度条 JS -->

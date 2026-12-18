@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 Word文档静态网站生成器 - 主程序
 """
@@ -28,6 +28,97 @@ from sponsor_schedule import (
     sponsor_images_from_config,
     sync_middleware,
 )
+
+
+DEFAULT_USAGE_STATS_ENDPOINT = 'https://usage.1189.dpdns.org/v1/report'
+DEFAULT_USAGE_STATS_ENDPOINTS = [
+    DEFAULT_USAGE_STATS_ENDPOINT,
+    'https://usage.zhaozg.dpdns.org/v1/report',
+]
+MAX_USAGE_STATS_ENDPOINTS = 8
+
+
+def _normalize_usage_stats_endpoint(value):
+    """校验单个上报地址；非法时返回空字符串。"""
+    if not isinstance(value, str):
+        return ''
+    endpoint = value.strip()
+    if (not endpoint or len(endpoint) > 500
+            or not (endpoint.startswith('http://') or endpoint.startswith('https://'))
+            or any(ch.isspace() for ch in endpoint)):
+        return ''
+    return endpoint
+
+
+def normalize_usage_stats_config(config):
+    """归一化 config.yaml 的 usage_stats（snake_case 构建配置）。"""
+    raw = (config or {}).get('usage_stats') or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    enabled_raw = raw.get('enabled', False)
+    if isinstance(enabled_raw, str):
+        enabled = enabled_raw.strip().lower() in ('1', 'true', 'yes', 'on')
+    else:
+        enabled = bool(enabled_raw)
+
+    endpoints = []
+
+    def add_endpoint(value):
+        endpoint_value = _normalize_usage_stats_endpoint(value)
+        if (endpoint_value and len(endpoints) < MAX_USAGE_STATS_ENDPOINTS
+                and endpoint_value not in endpoints):
+            endpoints.append(endpoint_value)
+
+    raw_endpoint = raw.get('endpoint')
+    if isinstance(raw_endpoint, (list, tuple)):
+        for item in raw_endpoint:
+            add_endpoint(item)
+        raw_endpoint = raw_endpoint[0] if raw_endpoint else None
+    raw_endpoints = raw.get('endpoints')
+    if isinstance(raw_endpoints, (list, tuple)):
+        for item in raw_endpoints:
+            add_endpoint(item)
+    elif raw_endpoints is not None:
+        add_endpoint(raw_endpoints)
+
+    endpoint = _normalize_usage_stats_endpoint(raw_endpoint)
+    if not endpoint and endpoints:
+        endpoint = endpoints[0]
+    if not endpoint:
+        endpoint = DEFAULT_USAGE_STATS_ENDPOINT
+    if not endpoints:
+        endpoints = list(DEFAULT_USAGE_STATS_ENDPOINTS)
+    if endpoint not in endpoints:
+        endpoints.insert(0, endpoint)
+        endpoints = endpoints[:MAX_USAGE_STATS_ENDPOINTS]
+    try:
+        interval_days = int(raw.get('interval_days', 1))
+    except (TypeError, ValueError):
+        interval_days = 1
+    interval_days = max(1, min(30, interval_days))
+    try:
+        timezone_offset = int(raw.get('timezone_offset', 8))
+    except (TypeError, ValueError):
+        timezone_offset = 8
+    timezone_offset = max(-12, min(14, timezone_offset))
+    return {
+        'enabled': enabled,
+        'endpoint': endpoint,
+        'endpoints': endpoints,
+        'interval_days': interval_days,
+        'timezone_offset': timezone_offset,
+    }
+
+
+def usage_stats_remote_config(usage_cfg):
+    """把归一化配置转成 remote-config.js 使用的 camelCase 结构。"""
+    return {
+        'enabled': bool(usage_cfg.get('enabled', False)),
+        'endpoint': usage_cfg.get('endpoint', DEFAULT_USAGE_STATS_ENDPOINT),
+        'endpoints': list(usage_cfg.get('endpoints') or DEFAULT_USAGE_STATS_ENDPOINTS),
+        'intervalDays': usage_cfg.get('interval_days', 1),
+        'timezoneOffset': usage_cfg.get('timezone_offset', 8),
+    }
 
 
 def generate_sponsor_middleware(config, project_root='.', output_dir=None):
@@ -72,7 +163,7 @@ def copy_functions(output_dir):
         print(f'✓ 伪装拦截 Functions 已复制到 output/functions/（{copied} 个文件）')
 
 
-def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, sponsor_show_minutes=5, sponsor_links=None, sponsor_images=None, sponsor_schedule=None, use_outline_fallback=False):
+def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, sponsor_show_minutes=5, sponsor_links=None, sponsor_images=None, sponsor_schedule=None, use_outline_fallback=False, usage_stats=None):
     """从配置生成 remote-config.js（URL 以 base64 存储，运行时 atob() 解码）"""
     def b64(s):
         return base64.b64encode(s.encode()).decode()
@@ -112,6 +203,13 @@ def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, 
     # 顾念微工定时开放配置（前端 sponsor-schedule.js 据此判断入口/二维码是否可显示）
     schedule_js = json.dumps(normalize_sponsor_schedule(sponsor_schedule), ensure_ascii=False, separators=(',', ':'))
 
+    # 匿名使用统计配置（camelCase，构建时配置可由 version.json 运行时覆盖）
+    usage_js = ''
+    if isinstance(usage_stats, dict):
+        usage_js = ',usageStats:' + json.dumps(
+            usage_stats_remote_config(usage_stats),
+            ensure_ascii=False, separators=(',', ':'))
+
     js = (
         "(function(){"
         # _d: base64 → UTF-8 文本。atob 仅能解码 latin1，中文文本（如 sponsor text）
@@ -129,7 +227,8 @@ def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, 
         f"sponsorImages:{imgs_js},"
         f"sponsorSchedule:{schedule_js},"
         f"useOutlineFallback:{outline_fallback_js}"
-        "};})();"
+        + usage_js
+        + "};})();"
     )
 
     js_dir = os.path.join(output_dir, 'js')
@@ -1353,7 +1452,7 @@ def generate_main_index(config, batch_results):
     js_dir = os.path.join(output_dir, 'js')
     os.makedirs(js_dir, exist_ok=True)
     shared_js_files = [
-        'app-update.js', 'nav-stack.js', 'dev-console.js', 'sponsor-schedule.js', 'sponsor-core.js', 'theme-toggle.js',
+        'app-update.js', 'nav-stack.js', 'dev-console.js', 'sponsor-schedule.js', 'sponsor-core.js', 'usage-stats-core.js', 'theme-toggle.js',
         'bible-dict.js', 'speech.js', 'highlight.js', 'outline.js',
         'scripture-popup.js', 'toc-redirect.js', 'font-control.js',
         'search.js', 'image-utils.js', 'bookmark.js',
@@ -1382,7 +1481,8 @@ def generate_main_index(config, batch_results):
                                   config.get('sponsor_links', []),
                                   config.get('sponsor_images', {}),
                                   config.get('sponsor_schedule', {}),
-                                  config.get('use_outline_fallback', False))
+                                  config.get('use_outline_fallback', False),
+                                  normalize_usage_stats_config(config))
 
     # ── Cloudflare Pages Functions middleware（仅顾念微工二维码定时开放）────
     generate_sponsor_middleware(config, project_root='.', output_dir=output_dir)
@@ -1898,7 +1998,8 @@ def main():
             generate_version_file(config['output_dir'],
                                   sponsor_enabled=config.get('sponsor_enabled', True),
                                   sponsor_schedule=(normalize_sponsor_schedule(config.get('sponsor_schedule'))
-                                                    if config.get('sponsor_schedule') else None))
+                                                    if config.get('sponsor_schedule') else None),
+                                  usage_stats=normalize_usage_stats_config(config))
         except Exception as e:
             print(f"⚠ 版本信息生成失败: {e}")
     

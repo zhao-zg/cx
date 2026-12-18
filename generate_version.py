@@ -70,7 +70,7 @@ def _save_fingerprint(output_dir, fingerprint):
         pass
 
 
-def generate_version_file(output_dir='output', app_version=None, apk_file=None, apk_size=None, sponsor_enabled=True, sponsor_schedule=None):
+def generate_version_file(output_dir='output', app_version=None, apk_file=None, apk_size=None, sponsor_enabled=True, sponsor_schedule=None, usage_stats=None):
     """生成 version.json 文件
     
     当 trainings.json 内容与上次构建不同时，自动递增 app_config.json 版本号。
@@ -148,6 +148,10 @@ def generate_version_file(output_dir='output', app_version=None, apk_file=None, 
     # 顾念微工定时开放：前端检查更新时覆盖本地 sponsorSchedule，实现服务端动态调整时段
     if isinstance(sponsor_schedule, dict):
         version_info['sponsor_schedule'] = sponsor_schedule
+
+    # 匿名使用统计配置（运行时可被远程 version.json 覆盖）
+    if isinstance(usage_stats, dict):
+        version_info['usage_stats'] = usage_stats
     
     # 保存到文件
     version_file = os.path.join(output_dir, 'version.json')
@@ -157,8 +161,33 @@ def generate_version_file(output_dir='output', app_version=None, apk_file=None, 
     print(f"✓ 版本文件已生成: {version_file}")
     print(f"  APK版本: {version_info['apk_version']}")
     print(f"  APK文件: {version_info['apk_file']}")
+
+    # 构建注入应用版本号到 index.html（使用统计等模块据此上报版本）
+    _inject_app_version(output_dir, app_version)
     
     return version_info
+
+
+def _inject_app_version(output_dir, app_version):
+    """把 /* CX_APP_VERSION_INJECT */ 替换为版本号脚本。"""
+    index_path = os.path.join(output_dir, 'index.html')
+    marker = '/* CX_APP_VERSION_INJECT */'
+    if not os.path.exists(index_path):
+        print(f"⚠ 未找到 {index_path}，跳过版本号注入")
+        return
+    try:
+        with open(index_path, 'r', encoding='utf-8') as f:
+            html = f.read()
+        if marker not in html:
+            print("⚠ index.html 中未找到 CX_APP_VERSION_INJECT 占位符，跳过注入")
+            return
+        script = 'window.CX_APP_VERSION = ' + json.dumps(str(app_version)) + ';'
+        html = html.replace(marker, script, 1)
+        with open(index_path, 'w', encoding='utf-8') as f:
+            f.write(html)
+        print(f"✓ CX_APP_VERSION={app_version} 已注入 index.html")
+    except OSError as e:
+        print(f"⚠ 注入 CX_APP_VERSION 失败: {e}")
 
 if __name__ == '__main__':
     generate_version_file()

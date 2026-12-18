@@ -63,6 +63,17 @@ sponsor_schedule:
   # start > end 表示跨零点窗口（如 { start: 22, end: 2 }）
   daily_schedule: {}
 
+# ── 匿名使用统计（每天首次打开上报，设备 ID 随系统）──────────────────
+# enabled=false 时完全不发送；运行时可被 version.json / remote-config.js 覆盖。
+usage_stats:
+  enabled: false
+  # 按顺序尝试；主域名失败时自动回退到后续域名（最多 8 个）。
+  endpoints:
+    - "https://usage.1189.dpdns.org/v1/report"
+    - "https://usage.zhaozg.dpdns.org/v1/report"
+  interval_days: 1      # 至少间隔 N 天再上报一次（1-30）
+  timezone_offset: 8    # 本地日界线时区（北京时间 = 8）
+
 # 全局配置
 output_dir: "output"
 resource_base_dir: "resource"
