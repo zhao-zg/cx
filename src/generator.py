@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 HTML生成器
 """
@@ -65,6 +65,7 @@ class HTMLGenerator:
                 'toc-redirect.js',
                 'nav-stack.js',
                 'image-utils.js',
+                'icons.js',
                 'dev-console.js',
                 'sponsor-schedule.js',
                 'theme-toggle.js',
@@ -72,6 +73,7 @@ class HTMLGenerator:
                 'app-update.js',
                 'font-control.js',
                 'search.js',
+                'auto-progress.js',
             ]
 
             # 复制到根输出目录的 js/（训练目录的上级）

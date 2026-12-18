@@ -183,7 +183,8 @@
             var wrap = document.createElement('div');
             wrap.innerHTML = [
                 '<div id="imageViewer" class="image-viewer-overlay">',
-                '  <button class="image-viewer-share-btn" id="viewerShare" title="分享/保存">🔗</button>',
+                '  <button class="image-viewer-share-btn" id="viewerShare" title="分享/保存" aria-label="分享/保存">' +
+                    (window.CX_ICON ? window.CX_ICON('share-2') : '分享') + '</button>',
                 '  <div class="image-viewer-content" id="viewerContent">',
                 '    <img id="viewerImage" src="" alt="查看图片">',
                 '  </div>',

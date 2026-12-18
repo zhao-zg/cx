@@ -73,7 +73,7 @@ test('不同文字的链接各自保留一条（分组渲染）', () => {
     );
     const html = t.sponsor.linksHtml();
     assert.equal((html.match(/class="cx-sponsor-link"/g) || []).length, 2);
-    assert.ok(html.includes('🔗 备用入口'));
+    assert.ok(html.includes('备用入口'));
   } finally {
     t.dom.window.close();
   }

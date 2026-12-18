@@ -103,7 +103,7 @@
             '  <div id="cx-dev-console-actions">',
             '    <button class="cx-dev-btn" id="cx-dev-clear">清除</button>',
             '    <button class="cx-dev-btn" id="cx-dev-copy">复制</button>',
-            '    <button class="cx-dev-btn" id="cx-dev-close">✕</button>',
+            '    <button class="cx-dev-btn" id="cx-dev-close" aria-label="关闭">' + (window.CX_ICON ? window.CX_ICON('x') : '×') + '</button>',
             '  </div>',
             '</div>',
             '<div id="cx-dev-console-body"></div>'
@@ -183,4 +183,3 @@
 
     window.CXDevConsole = { init: init, destroy: destroy };
 })();
-

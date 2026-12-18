@@ -961,6 +961,13 @@
       if (mode === 'feeding') {
         if (cls === 'calibre_text_chenxing_verse') {
           feedingScriptures.push(text);
+        } else if (feedingScriptures.length > 0 && morningFeeding.length === 0 &&
+                   text.charAt(0) === '…' &&
+                   /[；;]\s*$/.test(feedingScriptures[feedingScriptures.length - 1])) {
+          // EPUB 有时会把一段经文在「……」处拆成两段，并把后段错标为正文 class，
+          // 例如「林后五18～20　……赐给我们；」+「……且将这和好的话语托付了我们。……」。
+          // 经文尚未出现正文、前段以分号结尾、后段以省略号开头时，应归属同一经文段。
+          feedingScriptures[feedingScriptures.length - 1] += text;
         } else if (cls === 'calibre_text_chenxing_content' || cls === 'calibre_text_chenxing_content_wyxd') {
           morningFeeding.push(text);
         } else {

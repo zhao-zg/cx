@@ -81,6 +81,7 @@ npm run restore:app-update
 ```
 
 ## CONVENTIONS
+- **Git 提交信息必须使用简体中文**（Conventional Commits 的 `type(scope)` 前缀可保留英文，如 `feat(sponsor): 合并同文字链接为一条`）；AI/工具生成的提交信息也不例外
 - 所有 Python 文件 UTF-8，首行 `# -*- coding: utf-8 -*-`
 - `output/` 是构建产物，不提交到 git（或按需提交用于部署）
 - `resource/` 按批次子目录组织，命名格式 `YYYY-季节`（如 `2025-秋季`）

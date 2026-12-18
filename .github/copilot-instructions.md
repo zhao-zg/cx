@@ -39,9 +39,11 @@ config.yaml           # 批次/路径/远程服务器配置
 | `app-update.js` | APK 自动更新（GitHub Releases + 镜像回退） |
 | `resource-pack.js` | 资源包管理对话框 |
 | `renderer.js` | 各页面类型渲染逻辑 |
+| `auto-progress.js` | 自动进度：设置本周训练/篇目、按周推进、首页本周卡片 |
 
 ## 代码修改规范
 
+- **Git 提交信息必须使用简体中文**：提交信息（commit message）正文使用简体中文；Conventional Commits 的 `type(scope)` 前缀可保留英文（如 `feat(sponsor): 合并同文字链接为一条`）。由 AI/工具生成的提交信息也必须遵守，禁止输出纯英文提交信息。
 - **禁止使用 PowerShell 命令修改代码文件**（包括 `Set-Content`、`Out-File`、`Add-Content`、重定向 `>`、`>>`、`$lines[...] | Set-Content` 等方式）。
   PowerShell 的文本 cmdlet 默认使用系统代码页（如 GBK）读取文件，再以 UTF-8 BOM 写回，会导致中文字符乱码，且可能破坏字符串字面量（如丢失引号）。
 - 需要生成或覆写文件内容时，一律使用：
@@ -117,6 +119,7 @@ mask.addEventListener('click', function(e) {
 | App 更新对话框 | `app-update.js` | 低层 API（自有结构） |
 | APK 更新对话框 | `app-update.js` | 低层 API（自有结构） |
 | 资源管理对话框 | `resource-pack.js` | ✅ |
+| 自动进度设置 | `auto-progress.js` | ✅ |
 | 管理面板 | `index.html` | 低层 API |
 | 朗读权限提示 | `speech.js` | — (一次性提示，不需要) |
 | 首次安装进度框 | `index.html` | — (进度弹框，不可中途关闭) |

@@ -138,13 +138,14 @@
         style.id = 'cx-bm-toast-style';
         style.textContent = [
             '.cx-bm-toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%) translateY(20px);',
-            'background:rgba(50,50,50,.92);color:#fff;padding:10px 18px;border-radius:22px;',
+            'background:var(--surface);color:var(--text);padding:10px 16px;border-radius:12px;border:1px solid var(--border);',
             'font-size:14px;z-index:99999;display:flex;align-items:center;gap:12px;',
             'opacity:0;transition:opacity .25s,transform .25s;pointer-events:none;',
-            'box-shadow:0 4px 16px rgba(0,0,0,.18)}',
+            'box-shadow:var(--panel-shadow)}',
             '.cx-bm-toast.show{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}',
             '.cx-bm-toast-text{white-space:nowrap}',
-            '.cx-bm-toast-undo{color:#90caf9;cursor:pointer;font-weight:500;white-space:nowrap}'
+            '.cx-bm-toast-text .cx-icon{width:14px;height:14px;margin-right:5px;vertical-align:-2px;color:var(--success-text)}',
+            '.cx-bm-toast-undo{color:var(--brand);cursor:pointer;font-weight:500;white-space:nowrap}'
         ].join('\n');
         document.head.appendChild(style);
     }
@@ -159,7 +160,7 @@
 
         var el = document.createElement('div');
         el.className = 'cx-bm-toast';
-        var html = '<span class="cx-bm-toast-text">' + text + '</span>';
+        var html = '<span class="cx-bm-toast-text">' + (window.CX_ICON ? window.CX_ICON('check') : '') + text + '</span>';
         if (undoFn) {
             html += '<span class="cx-bm-toast-undo">撤销</span>';
         }
@@ -265,7 +266,7 @@
 
                 return _save(arr).then(function () {
                     var addedId = bookmark.id;
-                    _showToast(isUpdate ? '✓ 已更新书签' : '✓ 已添加书签', function () {
+                    _showToast(isUpdate ? '已更新书签' : '已添加书签', function () {
                         // 撤销：删除刚添加的书签
                         CXBookmark.remove(addedId);
                     });
@@ -428,7 +429,7 @@
                     '</div>';
 
                 var dialogHtml = '<div class="cx-dialog" style="width:min(360px,calc(100vw - 40px))">' +
-                    '<div class="cx-dialog-title">📑 我的书签</div>' +
+                    '<div class="cx-dialog-title">' + (window.CX_ICON ? window.CX_ICON('bookmark') : '') + ' 我的书签</div>' +
                     '<div class="cx-bm-list-body">' + bodyHtml + '</div>' +
                     footerHtml +
                     '</div>';
@@ -513,7 +514,7 @@
                             var body = dialogEl.querySelector('.cx-bm-list-body');
                             if (body) {
                                 body.innerHTML = '<div class="cx-bm-empty">' +
-                                    '<div class="cx-bm-empty-icon">📑</div>' +
+                                    '<div class="cx-bm-empty-icon">' + (window.CX_ICON ? window.CX_ICON('bookmark') : '') + '</div>' +
                                     '<div class="cx-bm-empty-text">暂无书签</div>' +
                                     '<div class="cx-bm-empty-hint">在阅读页点击下方"添加当前页"按钮</div>' +
                                     '</div>';
@@ -540,7 +541,7 @@
                             tBm.title = newTitle || tBm.title;
                             var titleEl = titleItemEl.querySelector('.cx-bm-item-title');
                             if (titleEl) titleEl.innerHTML = _escHtml(tBm.title);   // 局部刷新标题，防 XSS
-                            _showToast('✓ 已保存标题');
+                            _showToast('已保存标题');
                         });
                         return;
                     }
@@ -561,7 +562,7 @@
                                 var body = dialogEl.querySelector('.cx-bm-list-body');
                                 if (body) {
                                     body.innerHTML = '<div class="cx-bm-empty">' +
-                                        '<div class="cx-bm-empty-icon">📑</div>' +
+                                        '<div class="cx-bm-empty-icon">' + (window.CX_ICON ? window.CX_ICON('bookmark') : '') + '</div>' +
                                         '<div class="cx-bm-empty-text">暂无书签</div>' +
                                         '<div class="cx-bm-empty-hint">在阅读页点击下方"添加当前页"按钮</div>' +
                                         '</div>';
@@ -635,7 +636,7 @@
     function _buildListBodyHtml(arr) {
         if (!arr || !arr.length) {
             return '<div class="cx-bm-empty">' +
-                '<div class="cx-bm-empty-icon">📑</div>' +
+                '<div class="cx-bm-empty-icon">' + (window.CX_ICON ? window.CX_ICON('bookmark') : '') + '</div>' +
                 '<div class="cx-bm-empty-text">暂无书签</div>' +
                 '<div class="cx-bm-empty-hint">在阅读页点击下方"添加当前页"按钮</div>' +
                 '</div>';
@@ -651,8 +652,8 @@
                     '<div class="cx-bm-item-meta">' + _escHtml(meta) + '</div>' +
                 '</div>' +
                 '<div class="cx-bm-item-actions">' +
-                    '<button class="cx-bm-item-title-btn" aria-label="编辑标题" data-action="edit-title">✎</button>' +
-                    '<button class="cx-bm-item-del" aria-label="删除">✕</button>' +
+                    '<button class="cx-bm-item-title-btn" aria-label="编辑标题" data-action="edit-title">' + (window.CX_ICON ? window.CX_ICON('pencil') : '') + '</button>' +
+                    '<button class="cx-bm-item-del" aria-label="删除">' + (window.CX_ICON ? window.CX_ICON('x') : '') + '</button>' +
                 '</div>' +
                 '</div>';
         }
@@ -677,7 +678,7 @@
         var confirmLabel = extraOpts.confirmLabel || '保存';
         var html =
             '<div class="cx-dialog" style="width:min(340px,calc(100vw - 40px))">' +
-                '<div class="cx-dialog-title">✏️ 编辑标题</div>' +
+                '<div class="cx-dialog-title">' + (window.CX_ICON ? window.CX_ICON('pencil') : '') + ' 编辑标题</div>' +
                 '<div class="cx-bm-title-edit-body">' +
                     '<input class="cx-bm-title-input" type="text" maxlength="50" ' +
                         'value="' + _escAttr(initial) + '" placeholder="输入标题…">' +

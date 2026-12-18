@@ -18,6 +18,14 @@
 
   function escAttr(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function escText(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+  function cxIcon(name){ return win.CX_ICON ? win.CX_ICON(name) : ''; }
+  function navSearchButton(){
+    return '<button type="button" id="cx-search-btn" class="nav-link" title="搜索" aria-label="搜索">' +
+      (cxIcon('search') || '搜索') + '</button>';
+  }
+  function headerH1(text, iconName) {
+    return '<h1>' + (iconName ? '<span class="logo-mark" aria-hidden="true">' + cxIcon(iconName) + '</span>' : '') + escText(text) + '</h1>';
+  }
 
   function wrapRefs(text, ctx) {
     return win.CXRef ? win.CXRef.wrapRefs(text, ctx||'') : escText(text);
@@ -356,10 +364,10 @@
     return '' +
       '<div class="bottom-control-bar" id="bottomControlBar" style="display:none;">' +
         '<button class="control-btn play-pause-btn" id="playPauseBtn" title="播放/暂停" aria-label="播放">' +
-          '<span class="play-icon">▶</span>' +
-          '<span class="pause-icon" style="display:none;">⏸</span>' +
+          '<span class="play-icon">' + cxIcon('play') + '</span>' +
+          '<span class="pause-icon" style="display:none;">' + cxIcon('pause') + '</span>' +
         '</button>' +
-        '<button class="control-btn loop-btn" id="loopBtn" title="只播放当前页面" aria-label="只播放当前页面">①</button>' +
+        '<button class="control-btn loop-btn" id="loopBtn" title="只播放当前页面" aria-label="只播放当前页面">' + cxIcon('repeat') + '</button>' +
         '<div class="progress-section">' +
           '<div class="progress-column">' +
             '<input type="range" id="progressBar" class="progress-bar" min="0" max="100" value="0" step="0.1">' +
@@ -401,7 +409,7 @@
     if (chapter.ministry_excerpt && String(chapter.ministry_excerpt).trim()) {
       html += link('zs', '职事');
     }
-    html += '<button type="button" id="cx-search-btn" class="nav-link" title="搜索">🔍</button>';
+    html += navSearchButton();
     html += '</div>';
     html += buildBottomControlBar();
     return html;
@@ -738,13 +746,13 @@
             ' onclick="window.openImageViewer&&openImageViewer(this.src,[' + allUrls + '],' + i + ')">' +
             '</div>';
         }
-        inner += '<p class="click-hint">👆 点击图片放大查看</p>';
+        inner += '<p class="click-hint">' + cxIcon('expand') + ' 点击图片放大查看</p>';
         inner += '</div>';
       } else if (images.length === 1) {
         var imgUrl = hymnUrl(images[0]);
         inner += '<div class="hymn-image">' +
           '<img src="' + imgUrl + '" alt="诗歌内容" class="hymn-img-clickable" onclick="window.openImageViewer&&openImageViewer(this.src)">' +
-          '<p class="click-hint">👆 点击图片放大查看</p>' +
+          '<p class="click-hint">' + cxIcon('expand') + ' 点击图片放大查看</p>' +
           '</div>';
       }
       inner += '</div>';
@@ -779,7 +787,7 @@
       // 此 else 分支仅在完全无诗歌信息时触发
       inner = '<p class="no-content">暂无诗歌信息</p>';
     }
-    inner += '<div class="hymn-note"><p>💡 本诗歌在原始文档中以图片格式存储，完整内容请查阅相应的诗歌本</p></div>';
+    inner += '<div class="hymn-note"><p>' + (window.CX_ICON ? window.CX_ICON('lightbulb') : '') + '本诗歌在原始文档中以图片格式存储，完整内容请查阅相应的诗歌本</p></div>';
 
     var html = '<div class="container">' +
       header +
@@ -955,9 +963,9 @@
       '<div class="pages-track">' + pages + '</div>' +
       '</div>' +
       '<div class="page-controls">' +
-      '<button class="prev-btn" id="prevBtn"><span>←</span><span class="btn-text">上一天</span></button>' +
+      '<button class="prev-btn" id="prevBtn">' + (window.CX_ICON ? window.CX_ICON('arrow-left') : '<span>←</span>') + '<span class="btn-text">上一天</span></button>' +
       '<span class="page-indicator" id="pageIndicator">1 / ' + revivals.length + '</span>' +
-      '<button class="next-btn" id="nextBtn"><span class="btn-text">下一天</span><span>→</span></button>' +
+      '<button class="next-btn" id="nextBtn"><span class="btn-text">下一天</span>' + (window.CX_ICON ? window.CX_ICON('arrow-right') : '<span>→</span>') + '</button>' +
       '</div>' +
       '</div>' +
       '</div>' +
@@ -1595,7 +1603,7 @@
     _scrollPageKey = null;
     showApp();
     rescueThemeBtn();
-    getApp().innerHTML = '<div class="home-status"><div class="home-status-icon">⏳</div>加载中...</div>';
+    getApp().innerHTML = '<div class="home-status"><div class="home-status-icon">' + (window.CX_ICON ? window.CX_ICON('clock') : '') + '</div>加载中...</div>';
 
     loadTraining(batchPath)
       .then(function(training) {
@@ -1614,7 +1622,7 @@
         if (training.motto_song_image) {
           navLinks += '<a href="javascript:void(0)" class="nav-link" title="标语诗歌" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '/motto_song\')">标语诗歌</a>';
         }
-        navLinks += '<button type="button" id="cx-search-btn" class="nav-link" title="搜索">🔍</button>';
+        navLinks += navSearchButton();
 
         var tocItems = (training.chapters || []).map(function(ch) {
           var savedView = '';
@@ -1624,12 +1632,13 @@
             escAttr(batchPath) + '/' + ch.number + '/' + defView + '\')" data-chapter="' + ch.number + '">' +
             '<span class="toc-num">第' + ch.number + '篇</span>' +
             '<span class="toc-title">' + escText(ch.title) + '</span>' +
+            '<span class="toc-arrow">' + (cxIcon('chevron-right') || '›') + '</span>' +
             '</a>';
         }).join('');
 
         var html = '<div class="container">' +
           '<div class="header">' +
-          '<h1>' + escText(h1Text) + '</h1>' +
+          headerH1(h1Text, 'list') +
           subtitleLine +
           '</div>' +
           '<div class="content"><div class="index-page">' +
@@ -1641,6 +1650,7 @@
 
         rescueThemeBtn();
         getApp().innerHTML = html;
+        if (win.CXHighlight && win.CXHighlight.init) try { win.CXHighlight.init(); } catch(e){}
         document.title = training.title || '目录';
         initSearchBtn();
         relocateThemeBtn();
@@ -1668,9 +1678,9 @@
         var isCapacitor = !!(win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform());
         var packHint = isCapacitor
           ? '<p style="font-size:13px;color:var(--text-secondary)">此训练可能需要下载历史资源包</p>' +
-            '<button class="home-retry-btn" onclick="window.CXResourcePack&&CXResourcePack.showPacksDialog()">📦 下载历史资源</button>'
+            '<button class="home-retry-btn" onclick="window.CXResourcePack&&CXResourcePack.showPacksDialog()">' + (window.CX_ICON ? window.CX_ICON('package') : '') + ' 下载历史资源</button>'
           : '';
-        getApp().innerHTML = '<div class="home-status error"><div class="home-status-icon">❌</div><p>加载失败：' + escText(String(err)) + '</p><button class="home-retry-btn" onclick="location.reload()">重试</button>' + packHint + '</div>';
+        getApp().innerHTML = '<div class="home-status error"><div class="home-status-icon">' + (window.CX_ICON ? window.CX_ICON('x') : '') + '</div><p>加载失败：' + escText(String(err)) + '</p><button class="home-retry-btn" onclick="location.reload()">重试</button>' + packHint + '</div>';
       });
   }
 
@@ -1687,7 +1697,7 @@
         '<a href="javascript:void(0)" class="nav-link" title="目录" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '\')">目录</a>' +
         '<a href="javascript:void(0)" class="nav-link active" title="标语">标语</a>' +
         (training.motto_song_image ? '<a href="javascript:void(0)" class="nav-link" title="标语诗歌" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '/motto_song\')">标语诗歌</a>' : '') +
-        '<button type="button" id="cx-search-btn" class="nav-link" title="搜索">🔍</button>' +
+        navSearchButton() +
         '</div>';
 
       var paragraphs = '';
@@ -1711,7 +1721,7 @@
 
       var subtitleLine = '<div class="subtitle">' + escText(training.year + '-' + training.season) + '</div>';
       var h1Text = training.subtitle || training.title;
-      var html = '<div class="container"><div class="header"><h1>' + escText(h1Text) + '</h1>' + subtitleLine + '</div>' +
+      var html = '<div class="container"><div class="header">' + headerH1(h1Text, 'flag') + subtitleLine + '</div>' +
         '<div class="content"><div class="motto-page">' + nav +
         '<div class="motto-container">' + (paragraphs || '<div class="no-motto">本次训练暂无标语</div>') + '</div>' +
         '</div></div>' +
@@ -1719,6 +1729,7 @@
         '</div>';
       rescueThemeBtn();
       getApp().innerHTML = html;
+      if (win.CXHighlight && win.CXHighlight.init) try { win.CXHighlight.init(); } catch(e){}
       try { if(window.Capacitor||window.navigator.standalone||(window.matchMedia&&(window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: minimal-ui)').matches))){sessionStorage.setItem('cx_access','ok');try{document.cookie='cx_access=ok;path=/;max-age=31536000;samesite=lax';}catch(e){};} } catch(e){}
       document.title = '标语 - ' + (training.title || '');
       setMeta(training);
@@ -1745,7 +1756,7 @@
       var isCapacitor = !!(win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform());
       var packHint = isCapacitor
         ? '<p style="font-size:13px;color:var(--text-secondary)">此训练可能需要下载历史资源包</p>' +
-          '<button class="home-retry-btn" onclick="window.CXResourcePack&&CXResourcePack.showPacksDialog()">📦 下载历史资源</button>'
+          '<button class="home-retry-btn" onclick="window.CXResourcePack&&CXResourcePack.showPacksDialog()">' + (window.CX_ICON ? window.CX_ICON('package') : '') + ' 下载历史资源</button>'
         : '';
       getApp().innerHTML = '<div class="home-status error"><p>加载失败</p>' + packHint + '</div>';
     });
@@ -1765,7 +1776,7 @@
         '<a href="javascript:void(0)" class="nav-link" title="目录" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '\')">目录</a>' +
         (training.mottos && training.mottos.length ? '<a href="javascript:void(0)" class="nav-link" title="标语" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '/motto\')">标语</a>' : '') +
         '<a href="javascript:void(0)" class="nav-link active" title="标语诗歌">标语诗歌</a>' +
-        '<button type="button" id="cx-search-btn" class="nav-link" title="搜索">🔍</button>' +
+        navSearchButton() +
         '</div>';
 
       var subtitleLine = '<div class="subtitle">' + escText(training.year + '-' + training.season) + '</div>';
@@ -1786,22 +1797,23 @@
             ' onclick="window.openImageViewer&&openImageViewer(this.src,[' + allUrls + '],' + i + ')">' +
             '</div>';
         }
-        imagesHtml += '<p class="click-hint">👆 点击图片放大查看</p>';
+        imagesHtml += '<p class="click-hint">' + cxIcon('expand') + ' 点击图片放大查看</p>';
       } else if (songImages.length === 1) {
         var imgUrl = root + escAttr(batchPath) + '/' + escAttr(songImages[0]);
         imagesHtml = '<div class="song-image-wrapper">' +
           '<img src="' + imgUrl + '" alt="标语诗歌" class="song-image" onclick="window.openImageViewer&&openImageViewer(this.src)">' +
-          '<p class="click-hint">👆 点击图片放大查看</p>' +
+          '<p class="click-hint">' + cxIcon('expand') + ' 点击图片放大查看</p>' +
           '</div>';
       }
 
-      var html = '<div class="container"><div class="header"><h1>' + escText(h1Text) + '</h1>' + subtitleLine + '</div>' +
+      var html = '<div class="container"><div class="header">' + headerH1(h1Text, 'music') + subtitleLine + '</div>' +
         '<div class="content"><div class="song-page">' + nav +
         '<div class="song-container">' + imagesHtml + '</div></div></div>' +
         buildFooter(training) +
         '</div>';
       rescueThemeBtn();
       getApp().innerHTML = html;
+      if (win.CXHighlight && win.CXHighlight.init) try { win.CXHighlight.init(); } catch(e){}
       try { if(window.Capacitor||window.navigator.standalone||(window.matchMedia&&(window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: minimal-ui)').matches))){sessionStorage.setItem('cx_access','ok');try{document.cookie='cx_access=ok;path=/;max-age=31536000;samesite=lax';}catch(e){};} } catch(e){}
       document.title = '标语诗歌 - ' + (training.title || '');
       setMeta(training);
@@ -1828,7 +1840,7 @@
       var isCapacitor = !!(win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform());
       var packHint = isCapacitor
         ? '<p style="font-size:13px;color:var(--text-secondary)">此训练可能需要下载历史资源包</p>' +
-          '<button class="home-retry-btn" onclick="window.CXResourcePack&&CXResourcePack.showPacksDialog()">📦 下载历史资源</button>'
+          '<button class="home-retry-btn" onclick="window.CXResourcePack&&CXResourcePack.showPacksDialog()">' + (window.CX_ICON ? window.CX_ICON('package') : '') + ' 下载历史资源</button>'
         : '';
       getApp().innerHTML = '<div class="home-status error"><p>加载失败</p>' + packHint + '</div>';
     });
@@ -1840,6 +1852,7 @@
     if (_scrollSaveHandler) { win.removeEventListener('scroll', _scrollSaveHandler); _scrollSaveHandler = null; }
     _scrollPageKey = 'cx_scroll:home';
     showHome();
+    if (win.CXHighlight && win.CXHighlight.init) try { win.CXHighlight.init(); } catch(e){}
     try { if(window.Capacitor||window.navigator.standalone||(window.matchMedia&&(window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: minimal-ui)').matches))){sessionStorage.setItem('cx_access','ok');try{document.cookie='cx_access=ok;path=/;max-age=31536000;samesite=lax';}catch(e){};} } catch(e) {}
     try { localStorage.setItem('cx_last_page', win.location.href); } catch(e) {}
     // 设置主页滚动保存监听
@@ -1888,7 +1901,7 @@
     backTopEnable(); // 正文阅读页启用回到顶部按钮
     showApp();
     rescueThemeBtn();
-    getApp().innerHTML = '<div class="home-status"><div class="home-status-icon">⏳</div>加载中...</div>';
+    getApp().innerHTML = '<div class="home-status"><div class="home-status-icon">' + (window.CX_ICON ? window.CX_ICON('clock') : '') + '</div>加载中...</div>';
     loadTraining(batchPath)
       .then(function(training) {
         var chapter = null;
@@ -1921,7 +1934,7 @@
         var isCapacitor = !!(win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform());
         var packHint = isCapacitor
           ? '<p style="font-size:13px;color:var(--text-secondary)">此训练可能需要下载历史资源包</p>' +
-            '<button class="home-retry-btn" onclick="window.CXResourcePack&&CXResourcePack.showPacksDialog()">📦 下载历史资源</button>'
+            '<button class="home-retry-btn" onclick="window.CXResourcePack&&CXResourcePack.showPacksDialog()">' + (window.CX_ICON ? window.CX_ICON('package') : '') + ' 下载历史资源</button>'
           : '';
         getApp().innerHTML = '<div class="home-status error"><p>加载失败：' + escText(String(err)) + '</p>' +
           '<button class="home-retry-btn" onclick="CXRouter.navigate(\'' + escAttr(batchPath+'/'+chNum+'/'+viewType) + '\')">重试</button>' + packHint + '</div>';
@@ -1936,6 +1949,8 @@
     renderMottoSong: renderMottoSong,
     extractRefs: extractRefs,
     outlineLevelClass: outlineLevelClass,
+    // 供自动进度等模块复用统一的训练读取/缓存/离线兜底逻辑
+    loadTraining: loadTraining,
     // 清除指定训练的内存缓存（删除训练时调用，避免删除后仍从内存秒开）
     invalidateCache: function (batchPath) {
       if (!batchPath) return;

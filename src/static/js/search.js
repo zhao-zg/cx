@@ -1,4 +1,4 @@
-﻿/*!
+/*!
  * search.js — 特会信息合集全文搜索
  * 索引懒加载 + 全屏 Modal UI + 段落级定位
  */
@@ -887,13 +887,13 @@
 
     // 构建单条结果 DOM
     _buildItem: function (entry, terms, query) {
-      var TYPE_ICON = { h: '📖', cx: '🌅', cv: '📋', zs: '📝', sc: '📜' };
+      var TYPE_ICON = { h: 'headphones', cx: 'sunrise', cv: 'list', zs: 'file-text', sc: 'book' };
       var self = this;
       var item = document.createElement('div');
       item.className = 'cx-search-item';
-      var icon = TYPE_ICON[entry.type] || '📄';
+      var icon = window.CX_ICON ? window.CX_ICON(TYPE_ICON[entry.type] || 'file-text') : '';
       item.innerHTML =
-        '<div class="cx-search-item-meta">' + icon + ' 第' + entry.chapter + '篇 &middot; ' + esc(entry.type_label) + '</div>' +
+        '<div class="cx-search-item-meta">' + icon + '<span>第' + entry.chapter + '篇 &middot; ' + esc(entry.type_label) + '</span></div>' +
         '<div class="cx-search-item-title">' + esc(entry.chapter_title) + '</div>' +
         '<div class="cx-search-item-snippet">' + self.extractSnippet(entry.text, terms) + '</div>';
       item.addEventListener('click', (function (e) {
@@ -910,7 +910,7 @@
       groups.forEach(function (group) {
         var grp = document.createElement('div');
         grp.className = 'cx-search-group' + (group.isCurrent ? ' cx-search-group--current' : '');
-        grp.textContent = group.training + (group.isCurrent ? ' ★' : '');
+        grp.innerHTML = esc(group.training) + (group.isCurrent ? '<span class="cx-search-current">当前训练</span>' : '');
         frag.appendChild(grp);
         group.entries.forEach(function (entry) {
           frag.appendChild(self._buildItem(entry, terms, query));
@@ -1033,35 +1033,41 @@
       // 注入 CSS
       var style = document.createElement('style');
       style.textContent = [
-        '#cx-search-modal{display:none;position:fixed;inset:0;z-index:2000;flex-direction:column;align-items:stretch;justify-content:flex-start}',
+        '#cx-search-modal{display:none;position:fixed;inset:0;z-index:2000;flex-direction:column;align-items:center;justify-content:flex-start;padding:52px 12px 12px}',
         '#cx-search-modal.active{display:flex}',
         '.cx-search-overlay{position:fixed;inset:0;background:var(--overlay-strong,rgba(0,0,0,.45));z-index:0}',
-        '.cx-search-panel{position:relative;z-index:1;background:var(--surface,#fff);display:flex;flex-direction:column;width:100%;border-radius:0 0 16px 16px;animation:cxSrSlide .22s ease;max-height:92vh;overscroll-behavior:contain}',
-        '@keyframes cxSrSlide{from{transform:translateY(-100%)}to{transform:translateY(0)}}',
+        '.cx-search-panel{position:relative;z-index:1;background:var(--surface,#fff);display:flex;flex-direction:column;width:100%;max-width:640px;border:1px solid var(--border);border-radius:16px;box-shadow:var(--panel-shadow);overflow:hidden;animation:cxSrSlide .2s ease;max-height:calc(100vh - 100px);max-height:calc(100dvh - 100px);overscroll-behavior:contain}',
+        '@keyframes cxSrSlide{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}',
         '.cx-search-header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border,#e0e0e0)}',
-        '#cx-search-input{flex:1;font:inherit;font-size:16px;background:var(--surface-alt,#f5f5f5);color:var(--text,inherit);border:1.5px solid var(--border,#ddd);border-radius:8px;padding:7px 11px;outline:none;-webkit-appearance:none}',
-        '#cx-search-input:focus{border-color:var(--brand,#4a90d9)}',
-        '.cx-search-close{background:none;border:none;font-size:20px;color:var(--text-muted,#999);cursor:pointer;padding:4px 8px;line-height:1;-webkit-tap-highlight-color:transparent}',
-        '#cx-search-count{padding:5px 13px;font-size:12px;color:var(--text-muted,#999);min-height:22px}',
-        '#cx-search-results{overflow-y:auto;flex:1;min-height:80px;padding-bottom:24px;overscroll-behavior:contain}',
-        '.cx-search-group{padding:7px 13px 4px;font-size:11px;font-weight:700;color:var(--brand,#4a90d9);border-bottom:1px solid var(--border,#e0e0e0);background:var(--surface-alt,#f9f9f9);margin-top:2px;text-transform:uppercase;letter-spacing:.03em}',
-        '.cx-search-group--current{color:var(--heading,#222);background:var(--interactive-soft-bg,#eef4ff)}',
-        '.cx-search-item{padding:10px 13px;border-bottom:1px solid var(--border,#f0f0f0);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .12s}',
-        '.cx-search-item:active{background:var(--nav-hover,rgba(0,0,0,.05))}',
-        '.cx-search-item-meta{font-size:11px;color:var(--text-muted,#999);margin-bottom:3px}',
+        '#cx-search-input{flex:1;min-width:0;height:44px;font:inherit;font-size:16px;background:var(--surface-alt,#f5f5f5);color:var(--text,inherit);border:1px solid var(--border,#ddd);border-radius:10px;padding:7px 12px;outline:none;-webkit-appearance:none;transition:border-color .18s ease,box-shadow .18s ease}',
+        '#cx-search-input:focus{border-color:var(--brand,#4a90d9);box-shadow:0 0 0 2px var(--interactive-soft-border)}',
+        '.cx-search-close{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:34px;height:34px;background:transparent;border:none;border-radius:8px;color:var(--text-muted,#999);cursor:pointer;padding:0;line-height:1;-webkit-tap-highlight-color:transparent;transition:background-color .18s ease,color .18s ease}',
+        '.cx-search-close:hover{background:var(--interactive-soft-bg);color:var(--text)}',
+        '.cx-search-close .cx-icon{width:17px;height:17px}',
+        '#cx-search-count{padding:7px 14px 5px;font-size:12px;color:var(--text-muted,#999);min-height:24px}',
+        '#cx-search-results{overflow-y:auto;flex:1;min-height:80px;padding-bottom:16px;overscroll-behavior:contain}',
+        '.cx-search-group{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:10px 14px 7px;font-size:12px;font-weight:600;color:var(--text-muted);border-bottom:1px solid var(--border,#e0e0e0);background:var(--surface,#f9f9f9)}',
+        '.cx-search-group--current{color:var(--heading,#222)}',
+        '.cx-search-current{display:inline-flex;align-items:center;margin-left:auto;padding:1px 7px;border-radius:999px;background:var(--interactive-soft-bg,#eef4ff);color:var(--brand);font-size:10px;font-weight:600}',
+        '.cx-search-item{padding:11px 14px;border-bottom:1px solid var(--border,#f0f0f0);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .12s}',
+        '.cx-search-item:active{background:var(--interactive-soft-bg)}',
+        '.cx-search-item-meta{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-muted,#999);margin-bottom:4px}',
+        '.cx-search-item-meta .cx-icon{width:13px;height:13px;flex:0 0 auto}',
         '.cx-search-item-title{font-size:14px;font-weight:600;color:var(--heading,inherit);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
         '.cx-search-item-snippet{font-size:13px;color:var(--text,#555);line-height:1.6}',
-        '.cx-search-item-snippet mark{background:#fff176;color:inherit;border-radius:2px;padding:0 1px}',
+        '.cx-search-item-snippet mark{background:var(--interactive-soft-bg);color:var(--heading);border-radius:3px;padding:0 2px}',
         '.cx-search-more{padding:7px 13px;font-size:12px;color:var(--text-muted,#999);background:var(--surface-alt,#f9f9f9);border-bottom:1px solid var(--border,#f0f0f0);font-style:italic}',
         '.cx-search-more--btn{width:100%;text-align:center;cursor:pointer;border:none;color:var(--brand,#4a90d9);font-style:normal;font-weight:600;-webkit-tap-highlight-color:transparent}',
         '.cx-search-more--btn:active{background:var(--nav-hover,rgba(0,0,0,.05))}',
         // 跳转高亮关键词
-        'mark.cx-search-hl{background:#fff176;color:inherit;border-radius:2px;padding:0 1px}',
+        'mark.cx-search-hl{background:var(--interactive-soft-bg);color:var(--heading);border-radius:3px;padding:0 2px}',
         // 分类多选 chips
-        '.cx-search-types{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border,#e0e0e0)}',
-        '.cx-search-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--border,#d0d0d0);background:var(--surface-alt,#f5f5f5);color:var(--text-muted,#666);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .12s,border-color .12s,color .12s}',
-        '.cx-search-chip:active{background:var(--nav-hover,rgba(0,0,0,.06))}',
-        '.cx-search-chip.active{background:var(--brand,#4a90d9);border-color:var(--brand,#4a90d9);color:#fff}',
+        '.cx-search-types{display:flex;flex-wrap:wrap;gap:6px;padding:9px 14px;border-bottom:1px solid var(--border,#e0e0e0)}',
+        '.cx-search-chip{font:inherit;font-size:12px;padding:5px 10px;border-radius:8px;border:1px solid var(--border,#d0d0d0);background:transparent;color:var(--text-muted,#666);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background-color .18s ease,border-color .18s ease,color .18s ease}',
+        '.cx-search-chip:hover{border-color:var(--interactive-soft-border);color:var(--text)}',
+        '.cx-search-chip:active{background:var(--interactive-soft-bg)}',
+        '.cx-search-chip.active{background:var(--interactive-soft-bg);border-color:var(--brand);color:var(--brand);font-weight:600}',
+        '@media(max-width:560px){#cx-search-modal{padding:20px 8px 8px}.cx-search-panel{max-height:calc(100dvh - 28px);border-radius:14px}}',
       ].join('\n');
       document.head.appendChild(style);
 
@@ -1073,7 +1079,7 @@
         '<div class="cx-search-panel">' +
           '<div class="cx-search-header">' +
             '<input id="cx-search-input" type="text" enterkeyhint="search" placeholder="搜索特会信息…" autocomplete="off" autocorrect="off" spellcheck="false">' +
-            '<button class="cx-search-close" aria-label="关闭">✕</button>' +
+            '<button class="cx-search-close" aria-label="关闭" title="关闭">' + (window.CX_ICON ? window.CX_ICON('x') : '关闭') + '</button>' +
           '</div>' +
           '<div class="cx-search-types" id="cx-search-types"></div>' +
           '<div id="cx-search-count"></div>' +
@@ -1092,11 +1098,11 @@
 
       // 分类多选 chips：渲染 + 点击切换
       var TYPE_DEFS = [
-        { key: 'h',  label: '🎧 听抄' },
-        { key: 'cv', label: '📋 纲目' },
-        { key: 'cx', label: '🌅 晨兴' },
-        { key: 'zs', label: '📝 职事摘录' },
-        { key: 'sc', label: '📜 经文' }
+        { key: 'h',  label: '听抄' },
+        { key: 'cv', label: '纲目' },
+        { key: 'cx', label: '晨兴' },
+        { key: 'zs', label: '职事摘录' },
+        { key: 'sc', label: '经文' }
       ];
       function renderTypeChips() {
         if (!self._typesEl) return;

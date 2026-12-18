@@ -14,6 +14,7 @@
 | `app-update.js` | APK 自动更新（GitHub Releases + 镜像回退）**⚠️ CI 构建时被加密** |
 | `resource-pack.js` | 资源包管理对话框 |
 | `renderer.js` | 各页面类型渲染逻辑 |
+| `auto-progress.js` | 自动进度：设置本周训练/篇目、按周推进、首页本周卡片 |
 | `outline.js` | 大纲折叠/展开交互 |
 | `search.js` | 全文搜索 |
 | `highlight.js` | 搜索词高亮 |

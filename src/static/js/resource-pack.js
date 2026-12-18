@@ -237,7 +237,7 @@
   function restoreInitialTraining(trainingPath, rowEl, onSuccess) {
     var url = win.location.origin + '/' + trainingPath + '/training.json';
     var btn = rowEl.querySelector('.cx-restore-initial');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳'; }
+    if (btn) { btn.disabled = true; btn.textContent = '加载中…'; }
     caches.open(CACHE_NAME).then(function (cache) {
       return fetch(url, { cache: 'no-cache' }).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -249,7 +249,7 @@
       if (win.refreshHomeGrid) win.refreshHomeGrid();
       if (onSuccess) onSuccess();
     }).catch(function (err) {
-      if (btn) { btn.disabled = false; btn.textContent = '↺ 重新安装'; }
+      if (btn) { btn.disabled = false; btn.innerHTML = (window.CX_ICON ? window.CX_ICON('refresh-cw') : '') + ' 重新安装'; }
       alert('恢复失败：' + (err && err.message ? err.message : '网络错误'));
     });
   }
@@ -431,13 +431,13 @@
         '</div>' +
         // Tab 内容区
         '<div id="cxTabDefault" style="padding:0 16px 8px;max-height:55vh;overflow-y:auto">' +
-          '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">⏳ 加载中…</div>' +
+          '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载中…</div>' +
         '</div>' +
         '<div id="cxTabHistory" style="display:none;padding:0 16px 8px;max-height:55vh;overflow-y:auto">' +
-          '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">⏳ 加载清单中…</div>' +
+          '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载清单中…</div>' +
         '</div>' +
         '<div id="cxTabImport" style="display:none;padding:0 16px 8px;max-height:55vh;overflow-y:auto">' +
-          '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">⏳ 加载中…</div>' +
+          '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载中…</div>' +
         '</div>' +
         // 底部按钮
         '<div style="padding:8px 16px 12px">' +
@@ -560,7 +560,7 @@
     function renderDefaultTab() {
       var content = document.getElementById('cxTabDefault');
       if (!content) return;
-      content.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">⏳ 加载中…</div>';
+      content.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载中…</div>';
       selBar.style.display = 'none';
 
       var sources = _loadSources();
@@ -667,7 +667,7 @@
         if (!trainings.length) {
           content.innerHTML =
             '<div style="text-align:center;padding:28px 16px;color:var(--text-secondary)">' +
-              '<div style="font-size:28px;margin-bottom:10px">📱</div>' +
+              '<div class="cx-rp-empty-icon">' + (window.CX_ICON ? window.CX_ICON('smartphone') : '') + '</div>' +
               '<div style="font-size:13px;font-weight:600;color:var(--text-primary);margin-bottom:6px">暂无默认训练</div>' +
               '<div style="font-size:11px;line-height:1.8">App 初次安装时写入的训练会在此显示<br>历史合辑包请在「历史」标签中下载</div>' +
             '</div>';
@@ -680,7 +680,7 @@
             // 已删除的初始训练：可恢复 → 显示"↺ 重新安装"；已过期 → 显示"已过期"提示
             var rightCol = tr.restorable !== false
               ? '<button class="cx-restore-initial action-btn icon" data-path="' + escAttr(tr.path) + '" ' +
-                  'style="font-size:12px;padding:3px 10px;flex-shrink:0">↺ 重新安装</button>'
+                  'style="font-size:12px;padding:3px 10px;flex-shrink:0">' + (window.CX_ICON ? window.CX_ICON('refresh-cw') : '') + '重新安装</button>'
               : '<span style="font-size:11px;color:var(--text-secondary);flex-shrink:0;padding:3px 6px">已过期</span>';
             html +=
               '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)">' +
@@ -694,7 +694,7 @@
               '</div>';
           } else {
             var badge = tr.isInitial
-              ? ' <span style="display:inline-block;font-size:10px;padding:1px 5px;background:rgba(80,160,80,.1);color:#2a7a2a;border:1px solid #2a7a2a;border-radius:4px;margin-left:4px;white-space:nowrap;vertical-align:middle;line-height:1.4">已安装</span>'
+              ? ' <span class="cx-rp-badge">已安装</span>'
               : '';
             html +=
               '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)">' +
@@ -705,7 +705,7 @@
                   '</div>' +
                   '<div style="font-size:11px;color:var(--text-secondary);margin-top:1px">' + (tr.chapter_count || 0) + ' 篇</div>' +
                 '</div>' +
-                '<button class="cx-cm-del-one action-btn danger icon" data-path="' + escAttr(tr.path) + '" data-src="default"' + (tr.isInitial ? ' data-initial="1"' : '') + ' data-label="' + escAttr(label) + '">🗑</button>' +
+                '<button class="cx-cm-del-one action-btn danger icon" title="删除" aria-label="删除" data-path="' + escAttr(tr.path) + '" data-src="default"' + (tr.isInitial ? ' data-initial="1"' : '') + ' data-label="' + escAttr(label) + '">' + (window.CX_ICON ? window.CX_ICON('trash') : '') + '</button>' +
               '</div>';
           }
         });
@@ -741,7 +741,7 @@
                     '<div style="font-size:11px;color:var(--text-secondary);margin-top:1px">缓存已清除</div>' +
                   '</div>' +
                   '<button class="cx-restore-initial action-btn icon" data-path="' + escAttr(path) + '" ' +
-                    'style="font-size:12px;padding:3px 10px;flex-shrink:0">↺ 重新安装</button>';
+                    'style="font-size:12px;padding:3px 10px;flex-shrink:0">' + (window.CX_ICON ? window.CX_ICON('refresh-cw') : '') + ' 重新安装</button>';
                 rowEl.querySelector('.cx-restore-initial').addEventListener('click', function () {
                   restoreInitialTraining(path, rowEl, function () {
                     tabLoaded['default'] = false; renderDefaultTab();
@@ -754,7 +754,7 @@
           });
         });
       }).catch(function () {
-        content.innerHTML = '<div style="color:var(--error);padding:16px 0">加载失败，请重试</div>';
+        content.innerHTML = '<div style="color:var(--danger-text);padding:16px 0">加载失败，请重试</div>';
       });
     }
 
@@ -762,7 +762,7 @@
     function renderHistoryTab() {
       var content = document.getElementById('cxTabHistory');
       if (!content) return;
-      content.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">⏳ 加载清单中…</div>';
+      content.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载清单中…</div>';
 
       fetchManifest().then(function (manifest) {
         var packs = manifest.packs || [];
@@ -796,17 +796,18 @@
           if (isCached) {
             if (onDelete) {
               var dBtn = document.createElement('button');
-              dBtn.textContent = '🗑'; dBtn.title = '删除缓存';
+              dBtn.innerHTML = window.CX_ICON ? window.CX_ICON('trash') : '';
+              dBtn.title = '删除缓存'; dBtn.setAttribute('aria-label', '删除缓存');
               dBtn.className = 'action-btn danger icon';
               dBtn.addEventListener('click', onDelete); wrap.appendChild(dBtn);
             }
             var cBtn = document.createElement('button');
-            cBtn.textContent = '✓ 已缓存'; cBtn.disabled = true;
+            cBtn.innerHTML = (window.CX_ICON ? window.CX_ICON('check') : '') + ' 已缓存'; cBtn.disabled = true;
             cBtn.className = 'action-btn cached icon';
             wrap.appendChild(cBtn);
           } else if (onDownload) {
             var dlBtn = document.createElement('button');
-            dlBtn.textContent = '⬇ 下载';
+            dlBtn.innerHTML = (window.CX_ICON ? window.CX_ICON('download') : '') + ' 下载';
             dlBtn.className = 'action-btn primary icon';
             dlBtn.addEventListener('click', onDownload); wrap.appendChild(dlBtn);
           } else {
@@ -822,7 +823,7 @@
           var barEl  = document.getElementById('cxRpPkBar_' + i);
           var pctEl  = document.getElementById('cxRpPkPct_' + i);
           var wrap   = document.getElementById('cxRpPkBtn_' + i + '_wrap');
-          if (wrap) wrap.innerHTML = '<button disabled style="padding:5px 12px;border-radius:8px;border:none;font-size:12px;background:var(--surface-alt);color:var(--text-secondary)">下载中…</button>';
+          if (wrap) wrap.innerHTML = '<button disabled class="action-btn primary icon">下载中…</button>';
           if (progEl) progEl.style.display = '';
           return downloadPack(pack, function (ratio) {
             var pct = Math.round(ratio * 100);
@@ -844,7 +845,7 @@
           }).catch(function (err) {
             if (progEl) progEl.style.display = 'none';
             if (wrap) {
-              wrap.innerHTML = '<button style="padding:5px 12px;border-radius:8px;border:none;font-size:12px;cursor:pointer;background:var(--brand);color:#fff">⬇ 重试</button>';
+              wrap.innerHTML = '<button class="action-btn primary icon">' + (window.CX_ICON ? window.CX_ICON('refresh-cw') : '') + ' 重试</button>';
               var retryBtn = wrap.querySelector('button');
               if (retryBtn) retryBtn.addEventListener('click', function () { startPackDownload(pack, i, cachedArr); });
             }
@@ -869,7 +870,7 @@
               '<span class="pref-title">批量下载</span>' +
               '<span class="pref-desc">一次下载所有未缓存资源包</span>' +
             '</div>' +
-            '<button id="cxRpDownloadAllBtn" class="action-btn primary icon">⬇ 全部下载</button>' +
+            '<button id="cxRpDownloadAllBtn" class="action-btn primary icon">' + (window.CX_ICON ? window.CX_ICON('download') : '') + ' 全部下载</button>' +
           '</div>';
 
         var cachedArr = new Array(packs.length).fill(false);
@@ -905,9 +906,9 @@
                   return startPackDownload(pack, i, cachedArr);
                 });
               }, Promise.resolve()).then(function () {
-                allBtn.textContent = '✓ 全部完成';
+                allBtn.innerHTML = (window.CX_ICON ? window.CX_ICON('check') : '') + ' 全部完成';
               }).catch(function (err) {
-                allBtn.disabled = false; allBtn.textContent = '全部下载';
+                allBtn.disabled = false; allBtn.innerHTML = (window.CX_ICON ? window.CX_ICON('download') : '') + ' 全部下载';
                 alert('下载失败：' + err.message);
               });
             });
@@ -915,7 +916,7 @@
         });
       }).catch(function (err) {
         var c2 = document.getElementById('cxTabHistory');
-        if (c2) c2.innerHTML = '<div style="color:var(--error);padding:16px 0">获取清单失败：' + escHtml(err.message) + '</div>';
+        if (c2) c2.innerHTML = '<div style="color:var(--danger-text);padding:16px 0">获取清单失败：' + escHtml(err.message) + '</div>';
       });
     }
 
@@ -923,7 +924,7 @@
     function renderImportTab() {
       var content = document.getElementById('cxTabImport');
       if (!content) return;
-      content.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">⏳ 加载中…</div>';
+      content.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载中…</div>';
       selBar.style.display = 'none';
 
       function doImport() {
@@ -1033,14 +1034,14 @@
             '<span class="pref-title">TXT 导入</span>' +
             '<span class="pref-desc">导入 TXT 格式训练文本</span>' +
           '</div>' +
-          '<button id="cxTabImportFileBtn" class="action-btn primary icon">📂 导入</button>' +
+          '<button id="cxTabImportFileBtn" class="action-btn primary icon">' + (window.CX_ICON ? window.CX_ICON('folder') : '') + ' 导入</button>' +
         '</div>' +
         '<div class="pref-row" style="border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:4px">' +
           '<div class="pref-label-wrap">' +
             '<span class="pref-title">EPUB 导入</span>' +
             '<span class="pref-desc">导入 EPUB 格式训练电子书</span>' +
           '</div>' +
-          '<button id="cxTabImportEpubBtn" class="action-btn primary icon">📖 导入</button>' +
+          '<button id="cxTabImportEpubBtn" class="action-btn primary icon">' + (window.CX_ICON ? window.CX_ICON('book-open') : '') + ' 导入</button>' +
         '</div>';
         if (!localImports.length) {
           html += '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">暂无本地导入</div>';
@@ -1056,11 +1057,11 @@
                 '<div style="flex:1;min-width:0;overflow:hidden">' +
                   '<div style="font-size:13px;font-weight:500;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
                     escHtml(_trainingLabel(item.path, item.year, item.season, item.title)) +
-                    ' <span style="display:inline-block;font-size:10px;padding:1px 5px;background:rgba(0,112,204,.1);color:var(--brand);border:1px solid var(--brand);border-radius:4px;margin-left:4px;white-space:nowrap;vertical-align:middle;line-height:1.4">本地</span>' +
+                    ' <span class="cx-rp-badge local">本地</span>' +
                   '</div>' +
                   '<div style="font-size:11px;color:var(--text-secondary);margin-top:1px">' + sub + '</div>' +
                 '</div>' +
-                  '<button class="cx-cm-del-one action-btn danger icon" data-path="' + escAttr(item.path) + '" data-src="local">🗑</button>' +
+                  '<button class="cx-cm-del-one action-btn danger icon" title="删除" aria-label="删除" data-path="' + escAttr(item.path) + '" data-src="local">' + (window.CX_ICON ? window.CX_ICON('trash') : '') + '</button>' +
               '</div>';
           });
         }
@@ -1088,7 +1089,7 @@
           });
         });
       }).catch(function () {
-        content.innerHTML = '<div style="color:var(--error);padding:16px 0">加载失败，请重试</div>';
+        content.innerHTML = '<div style="color:var(--danger-text);padding:16px 0">加载失败，请重试</div>';
       });
     }
 

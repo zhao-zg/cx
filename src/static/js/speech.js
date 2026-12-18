@@ -1,4 +1,4 @@
-﻿/* Shared speech controls for CX site
+/* Shared speech controls for CX site
    Engines:
    - NativeTTS (Capacitor Foreground Service) -- Android APK, background-safe
    - Web Speech API                           -- browser / PWA fallback
@@ -720,6 +720,11 @@
         // 注：浮动朗读条（cx-float-tts-bar）现在与顶栏成对出现/隐藏（nav-stack.js），
         // 与朗读状态解耦；播放自然结束后无需在此收起，7 秒自动隐藏计时器会兜底，
         // 且结束态的播放键恰好可供一键重播。
+        try {
+          if (window.CXUsage && typeof window.CXUsage.setSpeechPlaying === 'function') {
+            window.CXUsage.setSpeechPlaying(!!(playing && useNativeTTS));
+          }
+        } catch (e) {}
       }
 
       // 暴露朗读状态查询（供 nav-stack 浮动朗读栏等外部判断是否正在播放/暂停）
@@ -730,11 +735,11 @@
         if (!loopBtn) return;
         loopBtn.classList.toggle('active', isLooping);
         if (isLooping) {
-          loopBtn.innerHTML = '🔂';
+          loopBtn.innerHTML = (window.CX_ICON ? window.CX_ICON('repeat-1') : '循环');
           loopBtn.title = '循环播放当前页面（已开启）';
           loopBtn.setAttribute('aria-label', '循环播放当前页面（已开启）');
         } else {
-          loopBtn.innerHTML = '①';
+          loopBtn.innerHTML = (window.CX_ICON ? window.CX_ICON('repeat') : '循环');
           loopBtn.title = '只播放当前页面';
           loopBtn.setAttribute('aria-label', '只播放当前页面');
         }

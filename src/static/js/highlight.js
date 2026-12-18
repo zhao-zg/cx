@@ -206,9 +206,20 @@
             return null;
         },
 
-        // 提取当前页面 .content 区域的全文文本（供配对同步时做文本匹配）
-        _getPageFullText: function () {
-            var container = document.querySelector('#app .content') || document.querySelector('.content');
+        // 获取当前可见页面的容器：标题区（.header）或正文区（.content）
+        _getContainer: function (scope) {
+            var selector = scope === 'header' ? '.header' : '.content';
+            var app = document.getElementById('app');
+            // #app 可见且已有内容时优先（此时 #homeView 隐藏且可能残留同名容器）
+            var appVisible = !!(app && app.style.display !== 'none' && app.innerHTML.trim() !== '');
+            if (appVisible) return app.querySelector(selector);
+            var home = document.getElementById('homeView');
+            return (home && home.querySelector(selector)) || document.querySelector(selector);
+        },
+
+        // 提取当前页面指定区域（标题区/正文区）的全文文本（供配对同步时做文本匹配）
+        _getContainerFullText: function (scope) {
+            var container = this._getContainer(scope);
             if (!container) return '';
             var nodes = this.getTextNodes(container);
             var t = '';
@@ -223,8 +234,14 @@
             var self = this;
             return CXStorage.getPage(pairedKey).then(function (pairedHLs) {
                 if (!pairedHLs || !pairedHLs.length) return;
-                var pageText = self._getPageFullText();
-                if (!pageText) return;
+                // 标题区与正文区分别校验，避免标题文本被误判为正文命中
+                var textByScope = {};
+                var pageTextFor = function (scope) {
+                    if (!Object.prototype.hasOwnProperty.call(textByScope, scope)) {
+                        textByScope[scope] = self._getContainerFullText(scope);
+                    }
+                    return textByScope[scope];
+                };
                 for (var i = 0; i < pairedHLs.length; i++) {
                     var ph = pairedHLs[i];
                     // 已存在（来自当前页同步）则跳过
@@ -237,8 +254,10 @@
                     var h = {};
                     for (var k in ph) { if (ph.hasOwnProperty(k)) h[k] = ph[k]; }
                     h._paired = true;
-                    // 验证文本存在于当前页
-                    if (h.text && pageText.indexOf(h.text) >= 0) {
+                    // 验证文本存在于当前页对应区域（旧数据缺少 scope 时视为正文区）
+                    var scope = h.scope === 'header' ? 'header' : 'content';
+                    var pageText = pageTextFor(scope);
+                    if (h.text && pageText && pageText.indexOf(h.text) >= 0) {
                         self.highlights.push(h);
                     }
                 }
@@ -268,7 +287,7 @@
                     if (h._paired) return;
                     // DOM 元素存在时检查是否在纲目区域内；不存在时默认同步
                     var el = document.querySelector('[data-highlight-id="' + h.id + '"]');
-                    if (!el || el.closest('.outline-item, .outline-content, .outline-section, .outline-node-content')) {
+                    if (h.scope === 'header' || !el || el.closest('.outline-item, .outline-content, .outline-section, .outline-node-content')) {
                         outlineMap[h.id] = h;
                     }
                 });
@@ -461,10 +480,11 @@
 
         // ─── 应用单个划线到 DOM ──────────────────────────────────────
         applyHighlight: function (highlight) {
-            var container = document.querySelector('#app .content') || document.querySelector('.content');
+            var scope = highlight.scope === 'header' ? 'header' : 'content';
+            var container = this._getContainer(scope);
             if (!container) return;
             // 去重：该划线已渲染到 DOM 则跳过（防止多次 restoreHighlights 叠加）
-            if (document.querySelector('.cx-highlight[data-highlight-id="' + highlight.id + '"]')) return;
+            if (container.querySelector('.cx-highlight[data-highlight-id="' + highlight.id + '"]')) return;
             var textNodes = this.getTextNodes(container);
             var charCount = 0;
             var appliedMarks = [];   // 记录本次已添加的 mark，surroundContents 失败时回滚
@@ -566,6 +586,7 @@
                     // 背景色：color 为空或 'note' 时透明（向后兼容旧 'note' 数据）
                     if (highlight.color && highlight.color !== 'note' && self.config.colors[highlight.color]) {
                         mark.style.backgroundColor = self.config.colors[highlight.color];
+                        mark.classList.add('cx-hl-bg');
                     } else {
                         mark.style.backgroundColor = 'transparent';
                     }
@@ -604,13 +625,15 @@
 
         _insertNoteIcon: function (markEl, highlightId) {
             // 兜底：同一 highlightId 的图标已存在则不重复插入
-            if (document.querySelector('.cx-note-icon[data-highlight-id="' + highlightId + '"]')) return;
+            var scopeEl = markEl.closest('.content, .header') || document;
+            if (scopeEl.querySelector('.cx-note-icon[data-highlight-id="' + highlightId + '"]')) return;
             // 兜底：该 mark 后面紧跟着已有的笔记图标则跳过（不同 ID 但同位置的情况）
             var next = markEl.nextSibling;
             if (next && next.classList && next.classList.contains('cx-note-icon')) return;
             var icon = document.createElement('span');
             icon.className = 'cx-note-icon';
-            icon.textContent = '📝';
+            icon.innerHTML = window.CX_ICON ? window.CX_ICON('sticky-note') : '';
+            icon.title = '查看笔记';
             icon.dataset.highlightId = highlightId;
             markEl.parentNode.insertBefore(icon, markEl.nextSibling);
         },
@@ -715,7 +738,8 @@
                         if (lastMark && srcDay.outline.querySelector('.cx-note-icon[data-highlight-id="' + hlId + '"]')) {
                             var icon = document.createElement('span');
                             icon.className = 'cx-note-icon';
-                            icon.textContent = '📝';
+                            icon.innerHTML = window.CX_ICON ? window.CX_ICON('sticky-note') : '';
+                            icon.title = '查看笔记';
                             icon.dataset.highlightId = hlId;
                             lastMark.parentNode.insertBefore(icon, lastMark.nextSibling);
                         }
@@ -801,8 +825,9 @@
             });
             // 解包后会产生大量相邻碎片文本节点，normalize 合并它们
             // 否则 restoreHighlights 里的字符偏移计算会出错
-            var container = document.querySelector('#app .content') || document.querySelector('.content');
-            if (container) container.normalize();
+            document.querySelectorAll('.content, .header').forEach(function (container) {
+                container.normalize();
+            });
         },
 
         // ─── 数据 CRUD ────────────────────────────────────────────
@@ -810,10 +835,12 @@
             var range = this._pendingRange;
             if (!range) return null;
             var rangeNode = range.commonAncestorContainer;
-            var container = (rangeNode.nodeType === 3 ? rangeNode.parentElement : rangeNode).closest('.content');
+            // 标题区（.header）与正文区（.content）均支持划线/笔记
+            var container = (rangeNode.nodeType === 3 ? rangeNode.parentElement : rangeNode).closest('.content, .header');
             if (!container) return null;
             var position = this.getSelectionPosition(container, range);
             if (!position) return null;
+            var scope = container.classList.contains('header') ? 'header' : 'content';
 
             // 提取前后文上下文（TextQuoteSelector）
             var textNodes = this.getTextNodes(container);
@@ -823,6 +850,7 @@
 
             var highlight = {
                 id:        Date.now().toString(),
+                scope:     scope,
                 start:     position.start,
                 end:       position.end,
                 text:      range.toString(),
@@ -1038,17 +1066,17 @@
                 '</div>' +
                 '<div class="hl-ann-toolbar" id="hl-ann-toolbar">' +
                     '<button class="hl-ann-tool" id="hl-ann-edit-note" data-action="edit-note">' +
-                        '<span class="hl-ann-tool-icon">✏️</span><span class="hl-ann-tool-label" id="hl-ann-edit-note-label">笔记</span>' +
+                        '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('pencil') : '') + '</span><span class="hl-ann-tool-label" id="hl-ann-edit-note-label">笔记</span>' +
                     '</button>' +
                     '<button class="hl-ann-tool hl-ann-tool-danger" id="hl-ann-del-note" data-action="del-note">' +
-                        '<span class="hl-ann-tool-icon">🗑</span><span class="hl-ann-tool-label">删除</span>' +
+                        '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('trash') : '') + '</span><span class="hl-ann-tool-label">删除</span>' +
                     '</button>' +
                     '<span class="hl-ann-tool-sep"></span>' +
                     '<button class="hl-ann-tool" id="hl-ann-modify-mark" data-action="modify-mark">' +
-                        '<span class="hl-ann-tool-icon">🎨</span><span class="hl-ann-tool-label" id="hl-ann-mark-label">标记</span>' +
+                        '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('palette') : '') + '</span><span class="hl-ann-tool-label" id="hl-ann-mark-label">标记</span>' +
                     '</button>' +
                     '<button class="hl-ann-tool hl-ann-tool-danger" id="hl-ann-del-mark" data-action="del-mark">' +
-                        '<span class="hl-ann-tool-icon">✕</span><span class="hl-ann-tool-label">删除</span>' +
+                        '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('x') : '') + '</span><span class="hl-ann-tool-label">删除</span>' +
                     '</button>' +
                 '</div>' +
                 self._colorPanelHTML();
@@ -1470,9 +1498,9 @@
             if (!sel || sel.toString().trim().length === 0) return;
             if (!sel.rangeCount) return;
             var range     = sel.getRangeAt(0);
-            // 优先从选区节点向上找最近的 .content，避免 querySelector 返回隐藏的 homeView 里的同名元素
+            // 优先从选区节点向上找最近的 .content / .header，避免 querySelector 返回隐藏的 homeView 里的同名元素
             var rangeNode = range.commonAncestorContainer;
-            var container = (rangeNode.nodeType === 3 ? rangeNode.parentElement : rangeNode).closest('.content');
+            var container = (rangeNode.nodeType === 3 ? rangeNode.parentElement : rangeNode).closest('.content, .header');
             if (!container) return;
             this.showSelectionMenu(range.cloneRange());
         }

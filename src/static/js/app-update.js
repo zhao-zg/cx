@@ -739,17 +739,6 @@
 
     // ==================== UI 工具函数 ====================
     
-    // 获取主题颜色（从全局 THEME 或使用默认值）
-    function getTheme() {
-        return window.THEME || {
-            brand: '#5468D9',
-            brandDark: '#4453C4',
-            bg: 'linear-gradient(135deg, #5468D9 0%, #4453C4 100%)',
-            success: '#48bb78',
-            successDark: '#38a169'
-        };
-    }
-    
     // 获取当前 APK 版本（异步）
     function getCurrentApkVersion() {
         return new Promise(function(resolve) {
@@ -784,31 +773,31 @@
     
     // APK 下载进度对话框
     function showApkDownloadProgress(message, progress, speed, downloaded) {
-        var THEME = getTheme();
         var dialogId = 'apkDownloadProgressDialog';
         var oldDialog = document.getElementById(dialogId);
         if (oldDialog) oldDialog.remove();
-        
-        var html = '<div style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 10001; display: flex; align-items: center; justify-content: center; padding: 20px;" id="' + dialogId + '">';
-        html += '<div style="background: white; border-radius: 12px; padding: 24px; max-width: 400px; width: 100%;">';
-        html += '<h3 style="color: ' + THEME.brand + '; margin-bottom: 15px; font-size: 18px; text-align: center;">📱 正在下载 APK</h3>';
-        html += '<p style="color: #666; margin-bottom: 10px; text-align: center; font-size: 14px;" id="apkProgressMessage">' + message + '</p>';
-        
-        html += '<p style="color: #999; margin-bottom: 15px; text-align: center; font-size: 12px;" id="apkProgressInfo">';
+        var icon = window.CX_ICON ? window.CX_ICON('upload') : '';
+
+        var html = '<div class="cx-update-overlay" id="' + dialogId + '">';
+        html += '<div class="cx-update-dialog">';
+        html += '<div class="cx-update-title">' + icon + '正在下载 APK</div>';
+        html += '<p class="cx-update-progress-msg" id="apkProgressMessage">' + message + '</p>';
+
+        html += '<p class="cx-update-progress-info" id="apkProgressInfo">';
         if (speed > 0) html += '速度: ' + formatSpeed(speed);
         if (downloaded > 0) {
             if (speed > 0) html += ' | ';
             html += '已下载: ' + (downloaded / 1024 / 1024).toFixed(2) + ' MB';
         }
         html += '</p>';
-        
-        html += '<div style="background: #e2e8f0; border-radius: 10px; height: 20px; overflow: hidden; margin-bottom: 10px;">';
-        html += '<div id="apkProgressBar" style="background: ' + THEME.bg + '; height: 100%; width: ' + progress + '%; transition: width 0.3s;"></div>';
+
+        html += '<div class="cx-update-progress-bar">';
+        html += '<span id="apkProgressBar" style="width: ' + progress + '%;"></span>';
         html += '</div>';
-        
-        html += '<p style="color: #999; text-align: center; font-size: 12px;" id="apkProgressPercent">' + progress + '%</p>';
+
+        html += '<p class="cx-update-percent" id="apkProgressPercent">' + progress + '%</p>';
         html += '</div></div>';
-        
+
         document.body.insertAdjacentHTML('beforeend', html);
         window.CX.lockOverlayScroll(document.getElementById(dialogId));
     }
@@ -841,63 +830,58 @@
     
     // 显示 APK 更新对话框
     function showApkUpdateDialog(release, apk, currentVersion, comparison) {
-        var THEME = getTheme();
         var latestVersion = release.tag_name;
         var isVersionUnknown = (currentVersion === '未知');
+        var iconName = isVersionUnknown ? 'smartphone' : (comparison > 0 ? 'sparkles' : (comparison === 0 ? 'check' : 'smartphone'));
+        var titleText = isVersionUnknown ? 'APK 下载' : (comparison > 0 ? '发现新版本' : (comparison === 0 ? '已是最新版本' : '版本信息'));
+        var icon = window.CX_ICON ? window.CX_ICON(iconName) : '';
 
         // 内部 box（外层遮罩由 CX.openDialog 统一创建）
-        var html = '<div style="background: white; border-radius: 12px; padding: 24px; max-width: 400px; width: 100%; max-height: 80vh; overflow-y: auto;">';
+        var html = '<div class="cx-update-dialog">';
+        html += '<div class="cx-update-title">' + icon + titleText + '</div>';
 
-        if (isVersionUnknown) {
-            html += '<h3 style="color: ' + THEME.brand + '; margin-bottom: 15px; font-size: 20px;">📱 APK 下载</h3>';
-        } else if (comparison > 0) {
-            html += '<h3 style="color: ' + THEME.brand + '; margin-bottom: 15px; font-size: 20px;">🎉 发现新版本</h3>';
-        } else if (comparison === 0) {
-            html += '<h3 style="color: ' + THEME.success + '; margin-bottom: 15px; font-size: 20px;">✅ 已是最新版本</h3>';
-        } else {
-            html += '<h3 style="color: ' + THEME.brand + '; margin-bottom: 15px; font-size: 20px;">📱 版本信息</h3>';
-        }
-
-        html += '<div style="color: #333; margin-bottom: 20px; font-size: 14px; line-height: 1.6;">';
-        html += '<p style="margin-bottom: 10px;">';
+        html += '<div class="cx-update-versions">';
+        html += '<p style="margin:0 0 10px;">';
         html += '<strong>当前版本：</strong>' + (isVersionUnknown ? '未知' : 'v' + currentVersion) + '<br>';
         html += '<strong>最新版本：</strong>' + latestVersion;
         html += '</p>';
 
         if (isVersionUnknown) {
-            html += '<div style="background: #fff3cd; padding: 10px; border-radius: 8px; font-size: 13px; text-align: center; color: #856404; margin-bottom: 15px;">';
-            html += '⚠️ 无法获取当前版本号<br>建议下载最新版本';
+            html += '<div class="cx-update-note">';
+            html += '无法获取当前版本号，建议下载最新版本';
             html += '</div>';
         } else if (comparison === 0) {
-            html += '<div style="background: #e6f7ed; padding: 10px; border-radius: 8px; font-size: 13px; text-align: center; color: ' + THEME.success + '; margin-bottom: 15px;">';
-            html += '✨ 您使用的已经是最新版本';
+            html += '<div class="cx-update-note">';
+            html += '您使用的已经是最新版本';
             html += '</div>';
         } else if (comparison > 0) {
-            html += '<div style="background: #fff3cd; padding: 10px; border-radius: 8px; font-size: 13px; text-align: center; color: #856404; margin-bottom: 15px;">';
-            html += '🎉 发现新版本可更新';
+            html += '<div class="cx-update-note">';
+            html += '发现新版本，可立即更新';
             html += '</div>';
         } else if (comparison < 0) {
-            html += '<div style="background: #fff3cd; padding: 10px; border-radius: 8px; font-size: 13px; text-align: center; color: #856404; margin-bottom: 15px;">';
-            html += '⚠️ 您的版本比最新版本还新（测试版）';
+            html += '<div class="cx-update-note">';
+            html += '您的版本比最新版本还新（测试版）';
             html += '</div>';
         }
 
         // 按钮
         var sizeText = apk ? ' (' + (apk.size / 1024 / 1024).toFixed(1) + ' MB)' : '';
         if (isVersionUnknown || comparison > 0) {
-            var btnText = isVersionUnknown ? '💾 立即下载' : '💾 立即更新';
+            var btnText = isVersionUnknown ? '立即下载' : '立即更新';
             var apkSizeAttr = apk ? apk.size : '';
-            html += '<button style="width: 100%; padding: 12px; margin-bottom: 10px; background: linear-gradient(135deg, ' + THEME.success + ' 0%, ' + THEME.successDark + ' 100%); color: white; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer;" onclick="window.AppUpdate.downloadApkWithUI(\'' + apk.browser_download_url + '\'' + (apkSizeAttr ? ', ' + apkSizeAttr : '') + ')">';
+            html += '<button class="cx-update-btn" onclick="window.AppUpdate.downloadApkWithUI(\'' + apk.browser_download_url + '\'' + (apkSizeAttr ? ', ' + apkSizeAttr : '') + ')">' +
+                (window.CX_ICON ? window.CX_ICON('download') : '');
             html += btnText + sizeText;
             html += '</button>';
         } else {
-            html += '<button style="width: 100%; padding: 12px; margin-bottom: 10px; background: ' + THEME.bg + '; color: white; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer;" onclick="window.AppUpdate.downloadApkWithUI(\'' + apk.browser_download_url + '\'' + (apkSizeAttr ? ', ' + apkSizeAttr : '') + ')">';
-            html += '💾 重新下载' + sizeText;
+            html += '<button class="cx-update-btn secondary" onclick="window.AppUpdate.downloadApkWithUI(\'' + apk.browser_download_url + '\'' + (apkSizeAttr ? ', ' + apkSizeAttr : '') + ')">' +
+                (window.CX_ICON ? window.CX_ICON('download') : '');
+            html += '重新下载' + sizeText;
             html += '</button>';
         }
 
         html += '</div>';
-        html += '<button id="apkUpdateDialogCloseBtn" style="width: 100%; padding: 12px; background: #f0f0f0; color: #666; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer;">关闭</button>';
+        html += '<button class="cx-update-btn ghost" id="apkUpdateDialogCloseBtn">关闭</button>';
         html += '</div>';
 
         var dlg = window.CX.openDialog({ id: 'apkUpdateDialog', html: html });
@@ -1004,26 +988,25 @@
 
     // 渲染单版本 changelog HTML
     function renderSingleVersionHtml(version, entry) {
-        var THEME = getTheme();
-        var html = '<div style="margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid #eee;">';
-        html += '<div style="font-weight:600;color:' + THEME.brand + ';margin-bottom:5px;">v' + version;
-        if (entry.date) html += ' <span style="font-weight:400;color:#999;font-size:12px;">' + entry.date + '</span>';
+        var html = '<div class="cx-changelog-version">';
+        html += '<div class="cx-changelog-head">v' + version;
+        if (entry.date) html += '<span class="cx-changelog-date">' + entry.date + '</span>';
         html += '</div>';
         if (entry['new'] && entry['new'].length) {
-            html += '<div style="margin-bottom:3px;"><span style="color:#16a34a;font-size:12px;font-weight:600;">✨ 新增</span>';
-            html += '<ul style="margin:2px 0 0 14px;padding:0;font-size:13px;color:#333;">';
+            html += '<div class="cx-changelog-group new"><span class="cx-changelog-label">新增</span>';
+            html += '<ul>';
             entry['new'].forEach(function(item) { html += '<li>' + item + '</li>'; });
             html += '</ul></div>';
         }
         if (entry['opt'] && entry['opt'].length) {
-            html += '<div style="margin-bottom:3px;"><span style="color:#2563eb;font-size:12px;font-weight:600;">⚡ 优化</span>';
-            html += '<ul style="margin:2px 0 0 14px;padding:0;font-size:13px;color:#333;">';
+            html += '<div class="cx-changelog-group opt"><span class="cx-changelog-label">优化</span>';
+            html += '<ul>';
             entry['opt'].forEach(function(item) { html += '<li>' + item + '</li>'; });
             html += '</ul></div>';
         }
         if (entry['fix'] && entry['fix'].length) {
-            html += '<div style="margin-bottom:3px;"><span style="color:#dc2626;font-size:12px;font-weight:600;">🔧 修复</span>';
-            html += '<ul style="margin:2px 0 0 14px;padding:0;font-size:13px;color:#333;">';
+            html += '<div class="cx-changelog-group fix"><span class="cx-changelog-label">修复</span>';
+            html += '<ul>';
             entry['fix'].forEach(function(item) { html += '<li>' + item + '</li>'; });
             html += '</ul></div>';
         }
@@ -1048,14 +1031,14 @@
             if (displayVersions.length > 0) {
                 var html = '';
                 if (displayVersions.length > 1) {
-                    html += '<div style="margin-bottom:8px;font-size:12px;color:#666;">本次更新包含以下版本：</div>';
+                    html += '<div class="cx-changelog-intro">本次更新包含以下版本：</div>';
                 }
                 displayVersions.forEach(function(v) {
                     if (changelog[v]) html += renderSingleVersionHtml(v, changelog[v]);
                 });
                 clInline.innerHTML = html;
             } else {
-                clInline.innerHTML = '<div style="color:#999;font-size:13px;text-align:center;padding:4px 0;">暂无更新说明</div>';
+                clInline.innerHTML = '<div class="cx-update-loading">暂无更新说明</div>';
             }
             clInline.style.display = 'block';
         }
@@ -1084,7 +1067,7 @@
                 if (_histShown < historyVersions.length) {
                     var moreBtn = document.createElement('button');
                     moreBtn.className = 'hist-more-btn';
-                    moreBtn.style.cssText = 'width:100%;padding:9px;background:#f8fafc;color:#475569;border:1px solid #e2e8f0;border-radius:6px;font-size:13px;cursor:pointer;margin-top:4px;';
+                    moreBtn.className = 'hist-more-btn cx-update-more';
                     moreBtn.textContent = '更多（还有 ' + (historyVersions.length - _histShown) + ' 个版本）';
                     moreBtn.onclick = _renderHistPage;
                     histContent.appendChild(moreBtn);
@@ -1097,31 +1080,35 @@
 
     // 创建通用更新对话框（两面板：主面板 / 历史版本）
     function createUpdateDialog(dialogId, title, statusId, btnId) {
-        var THEME = getTheme();
+        var icon = window.CX_ICON ? window.CX_ICON('refresh-cw') : '';
 
         // 内部 box + 两面板（外层遮罩由 CX.openDialog 统一创建）
-        var html = '<div style="background:white;border-radius:12px;max-width:400px;width:100%;max-height:88vh;overflow:hidden;">';
+        var html = '<div class="cx-update-dialog" style="width:min(380px,calc(100vw - 32px));padding:0;">';
 
         // ── 主面板 ──
         html += '<div id="' + dialogId + '-panel-main" style="display:block;">';
-        html += '<div style="padding:20px 20px 16px;overflow-y:auto;max-height:88vh;">';
-        html += '<h3 style="color:' + THEME.brand + ';margin-bottom:14px;font-size:18px;text-align:center;">' + title + '</h3>';
-        html += '<div style="padding:14px;background:#f8f9ff;border-radius:8px;border:1px solid #e0e4ff;margin-bottom:12px;">';
-        html += '<div id="' + statusId + '" style="color:#666;font-size:14px;line-height:1.7;">正在检查...</div>';
-        html += '<button id="' + btnId + '" style="display:none;width:100%;padding:10px;margin-top:10px;background:' + THEME.bg + ';color:white;border:none;border-radius:6px;font-size:14px;font-weight:600;cursor:pointer;">立即更新应用</button>';
+        html += '<div style="padding:20px;">';
+        html += '<div class="cx-update-title">' + icon + title + '</div>';
+        html += '<div id="' + statusId + '" class="cx-update-status">正在检查...</div>';
+        html += '<button id="' + btnId + '" class="cx-update-btn" style="display:none;">立即更新应用</button>';
         html += '</div>';
-        html += '<div id="' + dialogId + '-cl-inline" style="display:none;background:#f6fff8;border:1px solid #bbf7d0;border-radius:8px;padding:12px 14px;margin-bottom:12px;overflow-y:auto;max-height:260px;font-size:13px;"></div>';
-        html += '<button id="' + dialogId + '-hist-btn" style="display:none;width:100%;padding:9px 14px;margin-bottom:12px;background:#f8fafc;color:#475569;border:1px solid #e2e8f0;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;text-align:left;">📖 历史版本 ›</button>';
-        html += '<button id="' + dialogId + '-close" style="width:100%;padding:11px;background:#e2e8f0;color:#4a5568;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;">关闭</button>';
+        html += '<div style="padding:0 20px 20px;">';
+        html += '<div id="' + dialogId + '-cl-inline" class="cx-update-changelog"></div>';
+        html += '<button id="' + dialogId + '-hist-btn" class="cx-update-btn secondary" style="display:none;">' +
+            (window.CX_ICON ? window.CX_ICON('history') : '') + '历史版本' +
+            (window.CX_ICON ? window.CX_ICON('chevron-right') : '') + '</button>';
+        html += '<button id="' + dialogId + '-close" class="cx-update-btn ghost">关闭</button>';
         html += '</div></div>'; // end panel-main
 
         // ── 历史版本面板 ──
         html += '<div id="' + dialogId + '-panel-hist" style="display:none;">';
-        html += '<div style="padding:12px 16px;border-bottom:1px solid #f0f0f0;display:flex;align-items:center;">';
-        html += '<button id="' + dialogId + '-hist-back" style="background:none;border:none;color:' + THEME.brand + ';font-size:14px;font-weight:600;cursor:pointer;padding:4px 10px 4px 0;">← 返回</button>';
-        html += '<span style="font-size:15px;font-weight:600;color:#222;">📖 历史版本</span>';
+        html += '<div style="padding:20px 20px 12px;">';
+        html += '<div class="cx-update-title" style="margin-bottom:10px;">';
+        html += '<button id="' + dialogId + '-hist-back" class="cx-update-back">' +
+            (window.CX_ICON ? window.CX_ICON('arrow-left') : '') + '返回</button>';
+        html += '<span style="margin-left:auto;">历史版本</span></div>';
         html += '</div>';
-        html += '<div id="' + dialogId + '-hist-content" style="padding:14px 16px;overflow-y:auto;max-height:calc(88vh - 50px);font-size:13px;"></div>';
+        html += '<div id="' + dialogId + '-hist-content" class="cx-update-changelog" style="display:block;max-height:calc(80vh - 88px);margin:0 20px 20px;"></div>';
         html += '</div>'; // end panel-hist
 
         html += '</div>'; // end box
@@ -1170,7 +1157,7 @@
         var latestClean = latestVersion.replace('v', '');
         
         if (comparison > 0) {
-            statusEl.innerHTML = '✅ 发现新版本<br>当前: v' + currentClean + '<br>最新: v' + latestClean + sizeText;
+            statusEl.innerHTML = '<strong>发现新版本</strong><br>当前: v' + currentClean + '<br>最新: v' + latestClean + sizeText;
             btnEl.style.display = 'block';
             btnEl.textContent = '立即更新' + sizeText;
             btnEl.onclick = function() {
@@ -1178,7 +1165,7 @@
                 AppUpdate.downloadApkWithUI(downloadUrl, expectedSize);
             };
         } else if (comparison === 0) {
-            statusEl.innerHTML = '✅ 已是最新版本<br>版本: v' + currentClean;
+            statusEl.innerHTML = '<strong>已是最新版本</strong><br>版本: v' + currentClean;
             btnEl.style.display = 'block';
             btnEl.textContent = '重新下载' + sizeText;
             btnEl.onclick = function() {
@@ -1186,7 +1173,7 @@
                 AppUpdate.downloadApkWithUI(downloadUrl, expectedSize);
             };
         } else if (comparison === null) {
-            statusEl.innerHTML = '⚠️ 无法比较版本<br>当前: ' + currentVersion + '<br>最新: v' + latestClean;
+            statusEl.innerHTML = '<strong>无法比较版本</strong><br>当前: ' + currentVersion + '<br>最新: v' + latestClean;
             btnEl.style.display = 'block';
             btnEl.textContent = '下载最新版' + sizeText;
             btnEl.onclick = function() {
@@ -1204,7 +1191,7 @@
         
         console.log('[更新检查] 显示 Cloudflare 更新对话框');
         
-        createUpdateDialog('cloudflareUpdateDialog', '🔄 检查更新', 'cfCheckStatus', 'cfUpdateBtn');
+        createUpdateDialog('cloudflareUpdateDialog', '检查更新', 'cfCheckStatus', 'cfUpdateBtn');
         
         var statusEl = document.getElementById('cfCheckStatus');
         var btnEl = document.getElementById('cfUpdateBtn');
@@ -1219,7 +1206,7 @@
 
             // 使用全局版本信息缓存，避免重复请求 version.json
             if (!window.CX || !window.CX.getVersionInfo) {
-                statusEl.innerHTML = '❌ 版本检查工具未加载';
+                statusEl.innerHTML = '版本检查工具未加载';
                 return;
             }
 
@@ -1228,7 +1215,7 @@
 
             return window.CX.getVersionInfo().then(function(versionInfo) {
                 if (!versionInfo) {
-                    statusEl.innerHTML = '❌ 所有服务器均无法访问';
+                    statusEl.innerHTML = '所有服务器均无法访问';
                     return;
                 }
                 // 找到命中服务器的 URL（用于拼接 APK 下载路径）
@@ -1255,7 +1242,7 @@
                     var clInline = document.getElementById('cloudflareUpdateDialog-cl-inline');
                     if (clInline) {
                         clInline.style.display = 'block';
-                        clInline.innerHTML = '<div style="color:#999;font-size:13px;text-align:center;padding:4px 0;">📋 正在加载更新内容...</div>';
+                        clInline.innerHTML = '<div class="cx-update-loading">正在加载更新内容...</div>';
                     }
                 }
 
@@ -1264,13 +1251,13 @@
                     if (changelog) fillChangelogPanel('cloudflareUpdateDialog', changelog, currentVersion, latestVersion, comparison);
                 });
             }).catch(function(error) {
-                statusEl.innerHTML = '❌ 所有服务器均无法访问';
+                statusEl.innerHTML = '所有服务器均无法访问';
                 console.error('[更新检查] 所有服务器均失败:', error.message);
             });
         }).catch(function(error) {
             console.error('[更新检查] 失败:', error);
-            if (!statusEl.innerHTML.includes('❌')) {
-                statusEl.innerHTML = '❌ 检查失败: ' + error.message;
+            if (statusEl.innerHTML.indexOf('检查失败') === -1) {
+                statusEl.innerHTML = '检查失败: ' + error.message;
             }
         });
     };
@@ -1282,7 +1269,7 @@
         
         console.log('[更新检查] 显示 GitHub 更新对话框');
         
-        createUpdateDialog('githubUpdateDialog', '🔄 检查更新 (GitHub)', 'ghCheckStatus', 'ghUpdateBtn');
+        createUpdateDialog('githubUpdateDialog', '检查更新 (GitHub)', 'ghCheckStatus', 'ghUpdateBtn');
         
         var statusEl = document.getElementById('ghCheckStatus');
         var btnEl = document.getElementById('ghUpdateBtn');
@@ -1306,7 +1293,7 @@
                     });
                     
                     if (!apk) {
-                        statusEl.innerHTML = '❌ 未找到 APK 文件';
+                        statusEl.innerHTML = '未找到 APK 文件';
                         return;
                     }
                     
@@ -1321,7 +1308,7 @@
                         var clInline = document.getElementById('githubUpdateDialog-cl-inline');
                         if (clInline) {
                             clInline.style.display = 'block';
-                            clInline.innerHTML = '<div style="color:#999;font-size:13px;text-align:center;padding:4px 0;">📋 正在加载更新内容...</div>';
+                            clInline.innerHTML = '<div class="cx-update-loading">正在加载更新内容...</div>';
                         }
                     }
 
@@ -1333,7 +1320,7 @@
                 });
         }).catch(function(error) {
             console.error('[更新检查] 失败:', error);
-            statusEl.innerHTML = '❌ 检查失败: ' + error.message;
+            statusEl.innerHTML = '检查失败: ' + error.message;
         });
     };
     
@@ -1344,7 +1331,7 @@
 
         console.log('[更新检查] 显示 PWA 更新对话框');
 
-        var closeDialog = createUpdateDialog('pwaUpdateDialog', '🔄 检查更新', 'pwaCheckStatus', 'pwaUpdateBtn');
+        var closeDialog = createUpdateDialog('pwaUpdateDialog', '检查更新', 'pwaCheckStatus', 'pwaUpdateBtn');
 
         var statusEl = document.getElementById('pwaCheckStatus');
         var btnEl    = document.getElementById('pwaUpdateBtn');
@@ -1366,7 +1353,7 @@
 
         versionPromise
             .then(function(v) {
-                if (!v) { statusEl.innerHTML = '❌ 版本信息获取失败'; return; }
+                if (!v) { statusEl.innerHTML = '版本信息获取失败'; return; }
                 var remoteVersion = v.version || v.apk_version;
                 if (!remoteVersion) throw new Error('版本信息缺少版本号');
                 var comparison = currentVersion
@@ -1375,15 +1362,15 @@
 
                 if (comparison <= 0 && currentVersion) {
                     // 已是最新
-                    statusEl.innerHTML = '✅ 已是最新版本<br>版本: v' + remoteVersion;
-                    if (extStatusEl) { extStatusEl.textContent = '✓ 已是最新版本 v' + remoteVersion; extStatusEl.className = 'cache-status success'; }
+                    statusEl.innerHTML = '<strong>已是最新版本</strong><br>版本: v' + remoteVersion;
+            if (extStatusEl) { extStatusEl.textContent = '已是最新版本 v' + remoteVersion; extStatusEl.className = 'cache-status success'; }
                     btnEl.style.display = 'block';
                     btnEl.textContent = '强制重新加载';
                 } else {
                     // 有新版本
                     var currentClean = (currentVersion || '').replace('v', '');
                     var remoteClean  = remoteVersion.replace('v', '');
-                    statusEl.innerHTML = '✅ 发现新版本<br>' +
+                    statusEl.innerHTML = '<strong>发现新版本</strong><br>' +
                         (currentClean ? '当前: v' + currentClean + '<br>' : '') +
                         '最新: v' + remoteClean;
                     if (extStatusEl) { extStatusEl.textContent = '发现新版本 v' + remoteVersion; extStatusEl.className = 'cache-status'; }
@@ -1392,7 +1379,7 @@
                     var clInline = document.getElementById('pwaUpdateDialog-cl-inline');
                     if (clInline) {
                         clInline.style.display = 'block';
-                        clInline.innerHTML = '<div style="color:#999;font-size:13px;text-align:center;padding:4px 0;">📋 正在加载更新内容...</div>';
+                        clInline.innerHTML = '<div class="cx-update-loading">正在加载更新内容...</div>';
                     }
 
                     btnEl.style.display = 'block';
@@ -1413,7 +1400,7 @@
                 });
             })
             .catch(function(e) {
-                statusEl.innerHTML = '❌ 检查失败: ' + e.message;
+            statusEl.innerHTML = '检查失败: ' + e.message;
                 if (extStatusEl) { extStatusEl.textContent = '检查失败：' + e.message; extStatusEl.className = 'cache-status error'; }
             });
     };
@@ -1484,9 +1471,10 @@
         toast.id = 'cxUpdateToast';
         toast.className = 'cx-update-toast';
         toast.innerHTML =
-            '<span class="cx-update-toast-text">🆕 发现新版本 v' + version + '</span>' +
+            '<span class="cx-update-toast-text">' + (window.CX_ICON ? window.CX_ICON('sparkles') : '') + ' 发现新版本 v' + version + '</span>' +
             '<button class="cx-update-toast-action" id="cxUpdateToastAction">查看详情</button>' +
-            '<button class="cx-update-toast-close" id="cxUpdateToastClose" aria-label="关闭">×</button>';
+            '<button class="cx-update-toast-close" id="cxUpdateToastClose" aria-label="关闭">' +
+                (window.CX_ICON ? window.CX_ICON('x') : '') + '</button>';
         document.body.appendChild(toast);
 
         function dismiss() {

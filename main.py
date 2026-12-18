@@ -1453,9 +1453,10 @@ def generate_main_index(config, batch_results):
     os.makedirs(js_dir, exist_ok=True)
     shared_js_files = [
         'app-update.js', 'nav-stack.js', 'dev-console.js', 'sponsor-schedule.js', 'sponsor-core.js', 'usage-stats-core.js', 'theme-toggle.js',
+        'icons.js',
         'bible-dict.js', 'speech.js', 'highlight.js', 'outline.js',
         'scripture-popup.js', 'toc-redirect.js', 'font-control.js',
-        'search.js', 'image-utils.js', 'bookmark.js',
+        'search.js', 'image-utils.js', 'bookmark.js', 'auto-progress.js',
         # SPA-specific
         'ref-detector.js', 'training-enricher.js', 'router.js', 'bilingual.js', 'renderer.js',
         # 本地 TXT 导入

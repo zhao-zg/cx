@@ -568,6 +568,7 @@
     }
     
     // 页面加载时创建主题切换UI
+    function cxIcon(name) { return window.CX_ICON ? window.CX_ICON(name) : ''; }
     function initDevConsole()  { window.CXDevConsole && window.CXDevConsole.init(); }
     function destroyDevConsole() { window.CXDevConsole && window.CXDevConsole.destroy(); }
 
@@ -615,7 +616,7 @@
         toggleBtn.className = 'theme-toggle-btn';
         toggleBtn.onclick = toggleThemePanel;
         toggleBtn.title = '设置';
-        toggleBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6M1 12h6m6 0h6"/><path d="M4.2 4.2l4.3 4.3m5.5 5.5l4.3 4.3M4.2 19.8l4.3-4.3m5.5-5.5l4.3-4.3"/></svg>';
+        toggleBtn.innerHTML = cxIcon('settings');
         containerEl.appendChild(toggleBtn);
         
         // 创建遮罩层
@@ -632,7 +633,7 @@
         panel.innerHTML = `
             <div class="theme-panel-header">
                 <div class="theme-panel-title">设置</div>
-                <button class="theme-panel-close" onclick="toggleThemePanel()" title="关闭">×</button>
+                <button class="theme-panel-close" onclick="toggleThemePanel()" title="关闭" aria-label="关闭">${cxIcon('x')}</button>
             </div>
             
             <div class="theme-section">
@@ -691,7 +692,7 @@
                 <button type="button" class="font-combo-head" id="fontComboToggle" aria-expanded="false" aria-controls="fontComboBody">
                     <span class="font-combo-title">阅读字体</span>
                     <span class="font-combo-summary" id="fontComboSummary">跟随系统 · 18px</span>
-                    <span class="font-combo-chevron" aria-hidden="true">›</span>
+                    <span class="font-combo-chevron" aria-hidden="true">${cxIcon('chevron-right')}</span>
                 </button>
                 <div class="font-combo-body" id="fontComboBody" style="display:none">
                     <div class="font-seg" id="fontSeg">
@@ -714,37 +715,47 @@
                 <div class="theme-section-title">内容与数据</div>
                 <div class="actions-grid">
                     <button class="action-btn" id="resourceMgrBtn">
-                        <span class="cache-icon">📦</span><span class="cache-text">资源管理</span>
+                        <span class="cache-icon">${cxIcon('package')}</span><span class="cache-text">资源管理</span>
                     </button>
                     <button class="action-btn" id="bookmarkListBtn">
-                        <span class="cache-icon">📑</span><span class="cache-text">我的书签</span>
+                        <span class="cache-icon">${cxIcon('bookmark')}</span><span class="cache-text">我的书签</span>
                     </button>
                     <button class="action-btn danger" id="clearDataBtn" style="display:none">
-                        <span class="cache-icon">🧹</span><span class="cache-text">清理数据</span>
+                        <span class="cache-icon">${cxIcon('trash')}</span><span class="cache-text">清理数据</span>
                     </button>
                 </div>
                 <div class="theme-section-title" style="margin-top:14px">应用</div>
                 <div class="actions-grid">
                     <button class="action-btn" id="installBtn" style="display:none">
-                        <span class="cache-icon">📲</span><span class="cache-text">发送桌面</span>
+                        <span class="cache-icon">${cxIcon('smartphone')}</span><span class="cache-text">发送桌面</span>
                     </button>
                     <button class="action-btn" id="androidApkBtn" style="display:none">
-                        <span class="cache-icon">📱</span><span class="cache-text">安卓APK</span>
+                        <span class="cache-icon">${cxIcon('smartphone')}</span><span class="cache-text">安卓APK</span>
                     </button>
                     <button class="action-btn" id="checkUpdateBtn" style="display:none">
-                        <span class="cache-icon">🔄</span><span class="cache-text">检查更新</span>
+                        <span class="cache-icon">${cxIcon('refresh-cw')}</span><span class="cache-text">检查更新</span>
                     </button>
                     <button class="action-btn" id="guideBtn">
-                        <span class="cache-icon">📖</span><span class="cache-text">使用说明</span>
+                        <span class="cache-icon">${cxIcon('book-open')}</span><span class="cache-text">使用说明</span>
                     </button>
                     <button class="action-btn feedback" id="feedbackBtn" style="display:none">
-                        <span class="cache-icon">💬</span><span class="cache-text">问题反馈</span>
+                        <span class="cache-icon">${cxIcon('message-square')}</span><span class="cache-text">问题反馈</span>
                     </button>
                     <button class="action-btn sponsor" id="sponsorBtn" style="display:none">
-                        <span class="cache-icon">❤️</span><span class="cache-text">顾念微工</span>
+                        <span class="cache-icon">${cxIcon('heart')}</span><span class="cache-text">顾念微工</span>
                     </button>
                 </div>
                 <div class="cache-status" id="actionStatus"></div>
+            </div>
+            <div class="theme-section" id="autoProgressSection">
+                <div class="theme-section-title">阅读进度</div>
+                <div class="pref-row">
+                    <div class="pref-label-wrap">
+                        <span class="pref-title">自动进度</span>
+                        <span class="pref-desc" id="autoProgressSummary">未设置</span>
+                    </div>
+                    <button type="button" class="action-btn icon" id="autoProgressBtn">设置</button>
+                </div>
             </div>
             <div class="theme-section" id="autoCheckSection" style="display:none">
                 <div class="theme-section-title">偏好设置</div>
@@ -974,6 +985,11 @@
             updateServerDependentButtons(reachable);
         });
 
+        // ── 自动进度设置 ──────────────────────────────────────────────
+        if (window.CXAutoProgress && window.CXAutoProgress.initSettingsUI) {
+            window.CXAutoProgress.initSettingsUI();
+        }
+
         // ── 顾念微工：按累计前台使用时长显示（通用逻辑见 sponsor-core.js，三端同一份）──
         // 显示条件：sponsorEnabled 开启、处于开放时间窗，且累计前台活跃时长 ≥ sponsorShowMinutes 分钟。
         // 活跃时长按「页面可见才计时」累计（切后台/锁屏暂停），非墙钟时间。
@@ -1032,7 +1048,7 @@
                 installBtn.addEventListener('click', function() {
                     if (window.CX.installIOS) { window.CX.installIOS(); return; }
                     if (statusEl) {
-                        statusEl.innerHTML = '请点击浏览器底部 <strong>分享按钮 ↑</strong>，然后选择 <strong>"添加到主屏幕"</strong>';
+                        statusEl.innerHTML = '请点击浏览器底部 <strong>分享按钮 ' + (window.CX_ICON ? window.CX_ICON('arrow-up') : '↑') + '</strong>，然后选择 <strong>"添加到主屏幕"</strong>';
                         statusEl.className = 'cache-status';
                     }
                 });
@@ -1068,14 +1084,14 @@
                 '  <div class="cx-dialog-desc">选择要清除的内容</div>',
                 '  <div class="cx-dialog-opts">',
                 '    <div class="cx-dialog-opt selected" data-val="regular">',
-                '      <div class="cx-dialog-opt-icon">🧾</div>',
+                '      <div class="cx-dialog-opt-icon">' + cxIcon('archive') + '</div>',
                 '      <div class="cx-dialog-opt-body">',
                 '        <div class="cx-dialog-opt-title">常规数据</div>',
                 '        <div class="cx-dialog-opt-sub">离线缓存、阅读进度、字体语速设置<br>保留划线笔记</div>',
                 '      </div>',
                 '    </div>',
                 '    <div class="cx-dialog-opt" data-val="notes">',
-                '      <div class="cx-dialog-opt-icon">📝</div>',
+                '      <div class="cx-dialog-opt-icon">' + cxIcon('sticky-note') + '</div>',
                 '      <div class="cx-dialog-opt-body">',
                 '        <div class="cx-dialog-opt-title">划线笔记</div>',
                 '        <div class="cx-dialog-opt-sub">仅清除所有划线和高亮<br>保留其他设置</div>',
@@ -1112,7 +1128,7 @@
             if (t.getAttribute('data-action') === 'confirm') {
                 dlg.close();
                 var statusEl = document.getElementById('actionStatus');
-                if (statusEl) { statusEl.textContent = '🧹 正在清理中，请稍候...'; statusEl.className = 'cache-status'; }
+                if (statusEl) { statusEl.textContent = '正在清理中，请稍候...'; statusEl.className = 'cache-status'; }
                 if (onConfirm) { onConfirm(selected); return; }
                 // 内置实现（非主页）
                 if (selected === 'notes') {
@@ -1121,7 +1137,7 @@
                         try { localStorage.removeItem('cx_highlights_bak'); } catch(e) {}
                         try { localStorage.removeItem('cx_highlights_bak_ts'); } catch(e) {}
                         try { localStorage.removeItem('cx_hl_migrated'); } catch(e) {}
-                        if (statusEl) { statusEl.textContent = '✓ 划线笔记已清除，即将刷新...'; statusEl.className = 'cache-status success'; }
+            if (statusEl) { statusEl.textContent = '划线笔记已清除，即将刷新...'; statusEl.className = 'cache-status success'; }
                         window.location.reload(true);
                     };
                     var clearP = (window.CXHighlight && window.CXHighlight.clearAllHighlightsForce)
@@ -1176,87 +1192,87 @@
 
     // 使用说明对话框
     function showGuideDialog() {
-        var _guideSec = function(title, items) {
+        var _guideSec = function(icon, title, items) {
             var rows = items.map(function(it) {
-                return '<div style="display:flex;gap:8px;padding:5px 0;align-items:flex-start">' +
-                    '<span style="flex-shrink:0;width:20px;text-align:center">' + it[0] + '</span>' +
-                    '<div style="flex:1;min-width:0"><span style="font-weight:500;color:var(--heading)">' + it[1] + '</span>' +
-                    (it[2] ? '<div style="font-size:12px;color:var(--text-secondary);margin-top:2px;line-height:1.5">' + it[2] + '</div>' : '') +
+                return '<div class="cx-guide-row">' +
+                    '<span class="cx-guide-icon">' + cxIcon(it[0]) + '</span>' +
+                    '<div class="cx-guide-body"><span class="cx-guide-name">' + it[1] + '</span>' +
+                    (it[2] ? '<div class="cx-guide-desc">' + it[2] + '</div>' : '') +
                     '</div></div>';
             }).join('');
-            return '<div style="margin-bottom:14px">' +
-                '<div style="font-size:14px;font-weight:600;color:var(--brand);margin-bottom:8px;padding-bottom:5px;border-bottom:1px solid var(--border)">' + title + '</div>' +
-                rows + '</div>';
+            return '<section class="cx-guide-section">' +
+                '<div class="cx-guide-section-head"><span class="cx-guide-section-icon">' + cxIcon(icon) + '</span>' + title + '</div>' +
+                rows + '</section>';
         };
 
-        var html = '<div class="cx-dialog" style="max-width:420px;padding:0;position:relative;max-height:80vh;display:flex;flex-direction:column">' +
-            '<div style="padding:14px 16px 10px;font-size:16px;font-weight:600;color:var(--heading);flex-shrink:0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">' +
-                '<span>📖 使用说明</span>' +
-                '<button id="cxGuideClose" style="width:28px;height:28px;border-radius:50%;border:none;background:transparent;color:var(--text-secondary);cursor:pointer;font-size:18px;display:flex;align-items:center;justify-content:center" title="关闭">×</button>' +
+        var html = '<div class="cx-dialog cx-guide" role="dialog" aria-modal="true" aria-label="使用说明">' +
+            '<div class="cx-guide-head">' +
+                '<span class="cx-guide-title">' + cxIcon('book-open') + '使用说明</span>' +
+                '<button id="cxGuideClose" class="cx-icon-btn" title="关闭" aria-label="关闭">' + cxIcon('x') + '</button>' +
             '</div>' +
-            '<div style="flex:1;overflow-y:auto;padding:12px 16px 16px;line-height:1.6;font-size:13px;color:var(--text)">' +
-                _guideSec('🎨 阅读设置', [
-                    ['🌓', '主题切换', '暖色 / 冷色 / 夜间三种模式，未手动选择时跟随手机深浅色自动切换'],
-                    ['🔤', '字体大小', '拖动滑块调节字号，设置自动保存，所有页面生效']
+            '<div class="cx-guide-content">' +
+                _guideSec('settings', '阅读设置', [
+                    ['theme', '主题切换', '暖色 / 冷色 / 夜间三种模式，未手动选择时跟随手机深浅色自动切换'],
+                    ['type', '字体大小', '拖动滑块调节字号，设置自动保存，所有页面生效']
                 ]) +
-                _guideSec('📚 内容浏览', [
-                    ['📋', '纲目', '大纲结构视图，顶部有「大纲 / 大中纲 / 全部」按钮控制展开层级，点击每级前的符号可单独展开或收起'],
-                    ['📖', '听抄', '信息全文，多层级结构（大点、中点、小点等），适合深度阅读'],
-                    ['🌅', '晨读翻页', '顶部星期标签可快速跳转，左右滑动或点箭头按钮切换，打开时自动定位到当天'],
-                    ['🌄', '晨读内容', '每天含纲目、晨兴喂养、信息选读、参读等板块'],
-                    ['🎵', '诗歌', '诗歌图片浏览，点击图片可放大查看'],
-                    ['📝', '职事摘录', '职事信息摘录，按段落分段展示'],
-                    ['📜', '标语', '训练标语浏览，从目录页顶部导航进入'],
-                    ['🖼️', '标语诗歌', '标语诗歌图片浏览，从目录页或标语页进入'],
-                    ['📑', '视图记忆', '每篇自动记住上次的视图（纲目 / 听抄 / 晨读等），下次打开直接进入']
+                _guideSec('book-open', '内容浏览', [
+                    ['list', '纲目', '大纲结构视图，顶部有「大纲 / 大中纲 / 全部」按钮控制展开层级，点击每级前的符号可单独展开或收起'],
+                    ['book-open', '听抄', '信息全文，多层级结构（大点、中点、小点等），适合深度阅读'],
+                    ['sunrise', '晨读翻页', '顶部星期标签可快速跳转，左右滑动或点箭头按钮切换，打开时自动定位到当天'],
+                    ['sunrise', '晨读内容', '每天含纲目、晨兴喂养、信息选读、参读等板块'],
+                    ['music', '诗歌', '诗歌图片浏览，点击图片可放大查看'],
+                    ['file-text', '职事摘录', '职事信息摘录，按段落分段展示'],
+                    ['flag', '标语', '训练标语浏览，从目录页顶部导航进入'],
+                    ['image', '标语诗歌', '标语诗歌图片浏览，从目录页或标语页进入'],
+                    ['layers', '视图记忆', '每篇自动记住上次的视图（纲目 / 听抄 / 晨读等），下次打开直接进入']
                 ]) +
-                _guideSec('🔊 朗读功能', [
-                    ['▶️', '播放控制', '底部控制栏：播放 / 暂停、进度条拖动、时间显示'],
-                    ['⏩', '变速朗读', '支持 0.5x ~ 2x 六档语速，朗读中也可随时切换'],
-                    ['🔄', '循环播放', '点击循环按钮，反复朗读当前页面'],
-                    ['💡', '朗读高亮', '朗读时自动高亮当前句子，跟随进度移动，方便跟读'],
-                    ['📖', '经文朗读', '朗读时经文缩写自动读为完整书名（如「太五3」读作「马太福音五章三节」）'],
-                    ['📱', '后台朗读', '支持锁屏和后台朗读，通知栏显示标题和控制按钮'],
-                    ['🎧', '锁屏控制', '锁屏界面显示篇章标题，可直接控制播放 / 暂停 / 停止']
+                _guideSec('volume-2', '朗读功能', [
+                    ['play', '播放控制', '底部控制栏：播放 / 暂停、进度条拖动、时间显示'],
+                    ['gauge', '变速朗读', '支持 0.5x ~ 2x 六档语速，朗读中也可随时切换'],
+                    ['repeat', '循环播放', '点击循环按钮，反复朗读当前页面'],
+                    ['highlighter', '朗读高亮', '朗读时自动高亮当前句子，跟随进度移动，方便跟读'],
+                    ['book', '经文朗读', '朗读时经文缩写自动读为完整书名（如「太五3」读作「马太福音五章三节」）'],
+                    ['smartphone', '后台朗读', '支持锁屏和后台朗读，通知栏显示标题和控制按钮'],
+                    ['lock', '锁屏控制', '锁屏界面显示篇章标题，可直接控制播放 / 暂停 / 停止']
                 ]) +
-                _guideSec('📜 经文系统', [
-                    ['✝️', '经文弹框', '点击经文引用（如「太五3」），弹出窗口显示完整经文'],
-                    ['🔗', '串珠经文', '弹框内点击串珠编号，展开相关经文，可继续点击查看'],
-                    ['📌', '注脚查看', '弹框内点击注脚编号，展开对应注解内容'],
-                    ['🔍', '自动识别', '正文中的中文经文引用（如「罗马书五章十七节」）自动识别为可点击链接'],
-                    ['📖', '读经横幅', '每篇顶部「读经」栏可点击，查看所有引用经文']
+                _guideSec('book', '经文系统', [
+                    ['book-open', '经文弹框', '点击经文引用（如「太五3」），弹出窗口显示完整经文'],
+                    ['link', '串珠经文', '弹框内点击串珠编号，展开相关经文，可继续点击查看'],
+                    ['hash', '注脚查看', '弹框内点击注脚编号，展开对应注解内容'],
+                    ['scan', '自动识别', '正文中的中文经文引用（如「罗马书五章十七节」）自动识别为可点击链接'],
+                    ['book', '读经横幅', '每篇顶部「读经」栏可点击，查看所有引用经文']
                 ]) +
-                _guideSec('🔍 全文搜索', [
-                    ['🔎', '搜索入口', '主页和各页面顶部的 🔍 按钮均可打开搜索'],
-                    ['📝', '多词搜索', '输入多个词（空格分隔），匹配任意一个即显示'],
-                    ['📂', '分组展示', '结果按训练分组，显示篇号、类型和预览'],
-                    ['📍', '精准跳转', '点击结果直接跳转到对应段落，关键词高亮显示']
+                _guideSec('search', '全文搜索', [
+                    ['search', '搜索入口', '主页和各页面顶部的搜索按钮均可打开搜索'],
+                    ['type', '多词搜索', '输入多个词（空格分隔），匹配任意一个即显示'],
+                    ['layers', '分组展示', '结果按训练分组，显示篇号、类型和预览'],
+                    ['map-pin', '精准跳转', '点击结果直接跳转到对应段落，关键词高亮显示']
                 ]) +
-                _guideSec('✏️ 划线笔记', [
-                    ['🖍️', '添加划线', '长按选择文字即可添加高亮、颜色标记或下划线'],
-                    ['🗑️', '删除标记', '点击已有划线，在弹出菜单中点击「删除」移除'],
-                    ['🎨', '修改标记', '点击已有划线，选择「修改 ▾」更改颜色或样式'],
-                    ['📓', '添加笔记', '点击划线旁的 📝 图标，或选择「笔记」按钮输入内容'],
-                    ['📝', '编辑笔记', '选择「修改笔记」编辑内容，或点击「删除」移除笔记'],
-                    ['👁️', '查看笔记', '有笔记的划线旁显示 📝 图标，点击可预览全文'],
-                    ['💾', '自动保存', '划线和笔记保存在本机，卸载应用前不会丢失']
+                _guideSec('highlighter', '划线笔记', [
+                    ['highlighter', '添加划线', '长按选择文字即可添加高亮、颜色标记或下划线'],
+                    ['trash', '删除标记', '点击已有划线，在弹出菜单中点击「删除」移除'],
+                    ['palette', '修改标记', '点击已有划线，选择「修改」更改颜色或样式'],
+                    ['sticky-note', '添加笔记', '点击划线旁的笔记图标，或选择「笔记」按钮输入内容'],
+                    ['pencil', '编辑笔记', '选择「修改笔记」编辑内容，或点击「删除」移除笔记'],
+                    ['eye', '查看笔记', '有笔记的划线旁显示笔记图标，点击可预览全文'],
+                    ['save', '自动保存', '划线和笔记保存在本机，卸载应用前不会丢失']
                 ]) +
-                _guideSec('📦 内容与数据', [
-                    ['📦', '资源管理', '设置「内容与数据」中的「资源管理」可管理训练包，包含三个标签页'],
-                    ['📋', '默认标签', '当前内置的训练，可删除或重新安装'],
-                    ['📚', '历史标签', '可下载的历史合辑训练包，支持单个或全部下载'],
-                    ['📥', '导入标签', '导入本地 TXT 文件（使用电脑版 iSilo 将 PDB 转换成 TXT）'],
-                    ['📴', '离线使用', '安装到桌面后可完全离线阅读，无需网络'],
-                    ['📑', '我的书签', '设置「内容与数据」中的「我的书签」可查看和管理所有书签'],
-                    ['🧹', '清理数据', '设置「内容与数据」中的「清理数据」可选清除缓存和设置，或仅清除划线笔记']
+                _guideSec('package', '内容与数据', [
+                    ['package', '资源管理', '设置「内容与数据」中的「资源管理」可管理训练包，包含三个标签页'],
+                    ['book', '默认标签', '当前内置的训练，可删除或重新安装'],
+                    ['archive', '历史标签', '可下载的历史合辑训练包，支持单个或全部下载'],
+                    ['download', '导入标签', '导入本地 TXT 文件（使用电脑版 iSilo 将 PDB 转换成 TXT）'],
+                    ['wifi-off', '离线使用', '安装到桌面后可完全离线阅读，无需网络'],
+                    ['bookmark', '我的书签', '设置「内容与数据」中的「我的书签」可查看和管理所有书签'],
+                    ['trash', '清理数据', '设置「内容与数据」中的「清理数据」可选清除缓存和设置，或仅清除划线笔记']
                 ]) +
-                _guideSec('⚙️ 应用', [
-                    ['🧭', '浮动导航栏', '向下滚动后点击空白敌方顶部出现快捷导航，含视图切换和设置按钮，5 秒无操作自动收起'],
-                    ['↩️', '返回导航', '按返回键逐层回退：内容→目录→主页→退出；弹框打开时返回键关闭弹框'],
-                    ['📍', '位置记忆', '自动记住每个页面（含晨读每天）的阅读位置，下次打开自动恢复'],
-                    ['🖼️', '图片查看器', '单图：双指缩放、双击放大 / 还原、拖动平移；多图：上下滑动浏览'],
-                    ['🔄', '检查更新', '设置「应用」中的「检查更新」可查看是否有新版本'],
-                    ['📲', '安装桌面', '添加到手机桌面后像原生应用一样使用，支持离线打开']
+                _guideSec('settings', '应用', [
+                    ['compass', '浮动导航栏', '向下滚动后，点击空白处顶部会出现快捷导航，含视图切换和设置按钮，5 秒无操作自动收起'],
+                    ['corner-up-left', '返回导航', '按返回键逐层回退：内容→目录→主页→退出；弹框打开时返回键关闭弹框'],
+                    ['map-pin', '位置记忆', '自动记住每个页面（含晨读每天）的阅读位置，下次打开自动恢复'],
+                    ['image', '图片查看器', '单图：双指缩放、双击放大 / 还原、拖动平移；多图：上下滑动浏览'],
+                    ['refresh-cw', '检查更新', '设置「应用」中的「检查更新」可查看是否有新版本'],
+                    ['smartphone', '安装桌面', '添加到手机桌面后像原生应用一样使用，支持离线打开']
                 ]) +
             '</div>' +
             '</div>';
@@ -1283,8 +1299,8 @@
             html: [
                 '<div class="cx-dialog" style="max-width:420px;padding:0;position:relative;max-height:80vh;display:flex;flex-direction:column">',
                 '  <div style="padding:14px 16px 10px;font-size:16px;font-weight:600;color:var(--heading);flex-shrink:0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">',
-                '    <span>🔍 朗读诊断</span>',
-                '    <button id="cxTtsDiagClose" style="width:28px;height:28px;border-radius:50%;border:none;background:transparent;color:var(--text-secondary);cursor:pointer;font-size:18px;display:flex;align-items:center;justify-content:center" title="关闭">×</button>',
+                '    <span style="display:inline-flex;align-items:center;gap:7px">' + cxIcon('search') + ' 朗读诊断</span>',
+                '    <button id="cxTtsDiagClose" style="width:28px;height:28px;border-radius:8px;border:none;background:transparent;color:var(--text-secondary);cursor:pointer;font-size:18px;display:flex;align-items:center;justify-content:center" title="关闭">' + cxIcon('x') + '</button>',
                 '  </div>',
                 '  <div style="flex:1;overflow-y:auto;padding:12px 16px 16px;line-height:1.6;font-size:13px;color:var(--text)" id="cxTtsDiagBody">',
                 '    <div style="text-align:center;color:var(--text-muted);padding:18px 0">正在检测朗读环境…</div>',
@@ -1317,7 +1333,7 @@
             return '<div style="font-size:14px;font-weight:600;color:var(--brand);margin:12px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--border)">' + title + '</div>';
         }
         function badge(ok, t) {
-            return ok ? '<span style="color:var(--success-text)">✓ ' + t + '</span>' : '<span style="color:var(--danger-text)">✗ ' + t + '</span>';
+            return ok ? '<span style="color:var(--success-text)">' + t + '</span>' : '<span style="color:var(--danger-text)">' + t + '</span>';
         }
 
         // 收集诊断数据（Promise，最多等 4s）
@@ -1329,12 +1345,12 @@
             var env = d.env || {};
             var rt  = d.runtime || {};
 
-            h.push(sec('📱 设备'));
+            h.push(sec('设备'));
             h.push(row('厂商', esc(n.manufacturer || '') + ' ' + esc(n.brand || '')));
             h.push(row('型号', esc(n.model || '')));
             h.push(row('系统', n.isHarmony ? '鸿蒙 (HarmonyOS)' : 'Android API ' + esc(n.sdkVersion)));
 
-            h.push(sec('🗣️ 引擎状态'));
+            h.push(sec('引擎状态'));
             h.push(row('引擎', n.engineName ? esc(n.engineName) : '<span style="color:var(--danger-text)">未初始化</span>'));
             h.push(row('引擎标签', esc(n.engineInfo || '')));
             // 已装引擎数（Java 侧 getEngines 枚举；旧 APK 无此字段时显示 — 不误报）
@@ -1350,7 +1366,7 @@
             h.push(row('鸿蒙快速降级', n.isHarmony ? (esc(n.harmonyInfo || '') + '（失败1次即降级）') : '非鸿蒙设备'));
             h.push(row('媒体音量', n.mediaVolume ? esc(n.mediaVolume) : '—（需升级 APK）'));
 
-            h.push(sec('🛠️ 运行时'));
+            h.push(sec('运行时'));
             h.push(row('当前引擎', esc(rt.engine === 'native' ? '原生 TTS' : (rt.engine === 'web' ? '浏览器朗读' : '未启动'))));
             h.push(row('是否降级', rt.degraded ? badge(false, '已切换到浏览器朗读') : badge(true, '未降级')));
             h.push(row('原生失败次数', esc(rt.nativeFailCount) + ' / ' + esc(rt.nativeFailTotal)));
@@ -1369,7 +1385,7 @@
 
             // ── Web Speech API 详情（独立分区）──────────────────────────
             var ws = d.webSpeech || {};
-            h.push(sec('🌐 Web 语音 (浏览器朗读)'));
+            h.push(sec('Web 语音 (浏览器朗读)'));
             // 三态：已测可用 / 已测不可用 / 未测
             var wsBadge;
             if (rt.webSpeechUsable === true) {
@@ -1412,7 +1428,7 @@
             } else {
                 tips.push('当前未发现明显异常。若仍无声，请复制诊断信息，重新打开「问题反馈」粘贴发送给我们。');
             }
-            h.push(sec('💡 建议'));
+            h.push(sec('建议'));
             tips.forEach(function(t) {
                 h.push('<div style="padding:6px 8px;background:var(--bg-secondary,rgba(0,0,0,.04));border-radius:6px;margin-top:6px;font-size:12px;color:var(--text-secondary);line-height:1.5">' + esc(t) + '</div>');
             });
@@ -1495,7 +1511,7 @@
                 var text = collected.copyText || '';
                 if (!text) { copyBtn.textContent = '检测中…'; return; }
                 var done = function() {
-                    copyBtn.textContent = '✓ 已复制';
+                copyBtn.innerHTML = (window.CX_ICON ? window.CX_ICON('check') : '') + ' 已复制';
                     setTimeout(function() { copyBtn.textContent = '复制诊断信息'; }, 2000);
                 };
                 function fallbackCopy(t) {
@@ -1546,12 +1562,12 @@
             id: 'cxSponsorMask',
             html: [
                 '<div class="cx-sponsor-box">',
-                '  <div class="cx-sponsor-close" id="cxSponsorClose">×</div>',
-                '  <div class="cx-sponsor-title">❤️ 顾念微工</div>',
-                '  <div class="cx-sponsor-desc">蒙福有余，可助这盏灯不灭 🌟</div>',
+                '  <div class="cx-sponsor-close" id="cxSponsorClose">' + cxIcon('x') + '</div>',
+                '  <div class="cx-sponsor-title">' + cxIcon('heart') + ' 顾念微工</div>',
+                '  <div class="cx-sponsor-desc">蒙福有余，可助这盏灯不灭</div>',
                 '  <div class="cx-sponsor-tabs">',
-                '    <button class="cx-sponsor-tab active" data-type="wx">🟢 微信</button>',
-                '    <button class="cx-sponsor-tab" data-type="zfb">🔵 支付宝</button>',
+                '    <button class="cx-sponsor-tab active" data-type="wx">微信</button>',
+                '    <button class="cx-sponsor-tab" data-type="zfb">支付宝</button>',
                 '  </div>',
                 '  <div class="cx-sponsor-img-wrap" id="cxSponsorImgWrap"></div>',
                 linksHtml,
@@ -1620,15 +1636,15 @@
             html: [
                 '<div class="cx-feedback-box">',
                 '  <div class="cx-feedback-header">',
-                '    <div class="cx-feedback-title">💬 反馈问题</div>',
-                '    <button class="cx-feedback-close" id="cxFeedbackClose">×</button>',
+                '    <div class="cx-feedback-title">' + cxIcon('message-square') + ' 反馈问题</div>',
+                '    <button class="cx-feedback-close" id="cxFeedbackClose">' + cxIcon('x') + '</button>',
                 '  </div>',
                 '  <div class="cx-feedback-body">',
                 '    <textarea class="cx-feedback-textarea" id="cxFeedbackText" maxlength="' + MAX_LEN + '" placeholder="请描述您遇到的问题或建议…"></textarea>',
                 '    <div class="cx-feedback-count" id="cxFeedbackCount">0/' + MAX_LEN + '</div>',
-                '    <div class="cx-feedback-tip">⚠️ 请先确认已是最新版本，部分问题在新版中已修复。</div>',
-                isCapacitor ? '    <div class="cx-feedback-ttsdiag" id="cxFeedbackTtsDiag">🔍 <span>朗读没声音？试试</span><button type="button" id="cxFeedbackTtsDiagBtn">朗读诊断</button></div>' : '',
-                isCapacitor ? '    <div class="cx-feedback-ttsdiag" id="cxFeedbackFontDiag">🔤 <span>字体显示不对？试试</span><button type="button" id="cxFeedbackFontDiagBtn">字体诊断</button></div>' : '',
+                '    <div class="cx-feedback-tip">请先确认已是最新版本，部分问题在新版中已修复。</div>',
+                isCapacitor ? '    <div class="cx-feedback-ttsdiag" id="cxFeedbackTtsDiag">' + cxIcon('search') + ' <span>朗读没声音？试试</span><button type="button" id="cxFeedbackTtsDiagBtn">朗读诊断</button></div>' : '',
+                isCapacitor ? '    <div class="cx-feedback-ttsdiag" id="cxFeedbackFontDiag">' + cxIcon('type') + ' <span>字体显示不对？试试</span><button type="button" id="cxFeedbackFontDiagBtn">字体诊断</button></div>' : '',
                 '    <div class="cx-feedback-status" id="cxFeedbackStatus"></div>',
                 '  </div>',
                 '  <div class="cx-feedback-actions">',
@@ -1837,7 +1853,7 @@
                             // 发送成功，清除错误日志和崩溃日志
                             if (window.CX && window.CX.errorLog) window.CX.errorLog.clear();
                             if (window.CX && window.CX.nativeCrashLog) window.CX.nativeCrashLog.clear();
-                            if (statusEl) { statusEl.textContent = '✓ 发送成功，感谢您的反馈！'; statusEl.className = 'cx-feedback-status success'; }
+            if (statusEl) { statusEl.textContent = '发送成功，感谢您的反馈！'; statusEl.className = 'cx-feedback-status success'; }
                             setTimeout(dlg.close, 1800);
                         })
                         .catch(function() { clearTimeout(timer); tryPush(idx + 1); });
@@ -1909,6 +1925,12 @@
             lockPageScroll();
             // 打开面板时重新评估赞助按钮（面板停留期间跨过阈值也能显示）
             try { if (window.CX.evaluateSponsor) window.CX.evaluateSponsor(); } catch(e) {}
+            // 刷新自动进度摘要（跨周后当前篇目会变化）
+            try {
+                if (window.CXAutoProgress && window.CXAutoProgress.refreshSettingsSummary) {
+                    window.CXAutoProgress.refreshSettingsSummary();
+                }
+            } catch(e) {}
             // 打开：push 关闭回调
             window.CX.backStack.push(function() {
                 closeThemePanelInternal(panel, overlay);
@@ -2513,7 +2535,7 @@
             id: 'cxFontDiagMask',
             html: [
                 '<div class="cx-dialog" style="width:min(360px,calc(100vw - 40px))">',
-                '  <div class="cx-dialog-title">🔤 字体诊断</div>',
+                '  <div class="cx-dialog-title">' + cxIcon('type') + ' 字体诊断</div>',
                 '  <div class="cx-dialog-desc">点「复制全部」后粘贴发给开发者，用于分析系统字体注入方案</div>',
                 '  <div style="padding:0 16px 12px">',
                 '    <textarea class="cx-feedback-textarea" id="cxFontDiagText" readonly ',
@@ -2539,7 +2561,7 @@
                     if (ta) { ta.focus(); ta.select(); }
                     ok = document.execCommand('copy');
                 } catch (e2) {}
-                if (tip) tip.textContent = ok ? '已复制到剪贴板 ✓' : '复制失败，请长按文本手动复制';
+            if (tip) tip.textContent = ok ? '已复制到剪贴板' : '复制失败，请长按文本手动复制';
                 e.stopPropagation();
             }
         });
