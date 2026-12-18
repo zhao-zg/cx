@@ -1,0 +1,33 @@
+{
+  "apk_version": "1.6.3",
+  "version": "1.6.3",
+  "apk_file": "TeHui-v1.6.3.apk",
+  "sponsor_enabled": false,
+  "sponsor_schedule": {
+    "enabled": false,
+    "timezone_offset": 8,
+    "allow_start": 1,
+    "allow_end": 23,
+    "allow_days": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "daily_schedule": {}
+  },
+  "usage_stats": {
+    "enabled": true,
+    "endpoint": "https://usage.1189.dpdns.org/v1/report",
+    "endpoints": [
+      "https://usage.1189.dpdns.org/v1/report",
+      "https://usage.zhaozg.dpdns.org/v1/report"
+    ],
+    "interval_days": 1,
+    "timezone_offset": 8
+  },
+  "apk_size": 13778631
+}
