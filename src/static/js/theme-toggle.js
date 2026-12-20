@@ -608,8 +608,8 @@
                 }
             }).catch(function() {});
         })();
-        // 查找container元素（优先使用.container，如果没有则使用body）
-        const containerEl = document.querySelector('.container') || document.body;
+        // 优先挂在标题区内，让按钮与页头排版对齐；没有标题区时回退到容器/body
+        const containerEl = document.querySelector('.header') || document.querySelector('.container') || document.body;
         
         // 创建设置按钮
         const toggleBtn = document.createElement('div');

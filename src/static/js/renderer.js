@@ -23,8 +23,21 @@
     return '<button type="button" id="cx-search-btn" class="nav-link" title="搜索" aria-label="搜索">' +
       (cxIcon('search') || '搜索') + '</button>';
   }
-  function headerH1(text, iconName) {
-    return '<h1>' + (iconName ? '<span class="logo-mark" aria-hidden="true">' + cxIcon(iconName) + '</span>' : '') + escText(text) + '</h1>';
+  function headerH1(text) {
+    return '<h1>' + escText(text) + '</h1>';
+  }
+  function trainingKicker(training) {
+    if (!training) return '';
+    var season = String(training.season || '').trim();
+    var parts = season ? season.split(/\s+/) : [];
+    var month = /^\d{1,2}$/.test(parts[0] || '') ? parts[0] : '';
+    var label = month ? parts.slice(1).join(' ') : season;
+    var ym = training.year ? String(training.year) + (month ? '-' + month : '') : '';
+    return [ym, label].filter(function(s){ return !!s; }).join(' · ');
+  }
+  function headerKicker(training) {
+    var kicker = trainingKicker(training);
+    return kicker ? '<p class="header-kicker">' + escText(kicker) + '</p>' : '';
   }
 
   function wrapRefs(text, ctx) {
@@ -415,7 +428,7 @@
     return html;
   }
 
-  function buildChapterHeader(chapter, chEn) {
+  function buildChapterHeader(chapter, chEn, training) {
     var enTitle = chEn ? chEn.title_en : null;
     var titleHtml;
     if (enTitle) {
@@ -426,7 +439,7 @@
     } else {
       titleHtml = '<h2 class="chapter-title">第' + chapter.number + '篇 ' + escText(chapter.title) + '</h2>';
     }
-    return '<div class="header header--chapter">' + titleHtml + '</div>';
+    return '<div class="header header--chapter">' + headerKicker(training) + titleHtml + '</div>';
   }
 
   function buildFooter(training) {
@@ -590,7 +603,7 @@
 
   function renderCv(batchPath, chapter, training, chEn) {
     var nav = buildPageNavigation(batchPath, chapter, 'cv', training);
-    var header = buildChapterHeader(chapter, chEn);
+    var header = buildChapterHeader(chapter, chEn, training);
 
     var scriptureBlock = '';
     if (chapter.scripture) {
@@ -644,7 +657,7 @@
       return;
     }
     var nav = buildPageNavigation(batchPath, chapter, 'h', training);
-    var header = buildChapterHeader(chapter);
+    var header = buildChapterHeader(chapter, null, training);
 
     var scriptureBlock = '';
     if (chapter.scripture) {
@@ -680,7 +693,7 @@
 
   function renderTs(batchPath, chapter, training) {
     var nav = buildPageNavigation(batchPath, chapter, 'ts', training);
-    var header = buildChapterHeader(chapter);
+    var header = buildChapterHeader(chapter, null, training);
     var scriptureBlock = chapter.scripture
       ? '<div class="scripture">读经：' + buildScriptureBanner(chapter.scripture, chapter.scripture_verses) + '</div>'
       : '';
@@ -708,7 +721,7 @@
 
   function renderSg(batchPath, chapter, training) {
     var nav = buildPageNavigation(batchPath, chapter, 'sg', training);
-    var header = buildChapterHeader(chapter);
+    var header = buildChapterHeader(chapter, null, training);
     var root = win.CX_ROOT || './';
 
     var inner = '';
@@ -802,7 +815,7 @@
 
   function renderZs(batchPath, chapter, training) {
     var nav = buildPageNavigation(batchPath, chapter, 'zs', training);
-    var header = buildChapterHeader(chapter);
+    var header = buildChapterHeader(chapter, null, training);
     var scriptureBlock = chapter.scripture
       ? '<div class="scripture">读经：' + buildScriptureBanner(chapter.scripture, chapter.scripture_verses) + '</div>'
       : '';
@@ -842,7 +855,7 @@
 
   function renderCx(batchPath, chapter, training, chEn) {
     var nav = buildPageNavigation(batchPath, chapter, 'cx', training);
-    var header = buildChapterHeader(chapter, chEn);
+    var header = buildChapterHeader(chapter, chEn, training);
     var revivals = chapter.morning_revivals || [];
 
     if (!revivals.length) {
@@ -1586,7 +1599,8 @@
     var home = document.getElementById('homeView');
     var visible = (app && app.style.display !== 'none') ? app : home;
     if (!visible) return;
-    var container = visible.querySelector('.container');
+    var header = visible.querySelector('.header');
+    var container = header || visible.querySelector('.container');
     if (container && btn.parentElement !== container) {
       container.appendChild(btn);
     }
@@ -1610,9 +1624,11 @@
         try { if(window.Capacitor||window.navigator.standalone||(window.matchMedia&&(window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: minimal-ui)').matches))){sessionStorage.setItem('cx_access','ok');try{document.cookie='cx_access=ok;path=/;max-age=31536000;samesite=lax';}catch(e){};} } catch(e){}
         setMeta(training);
 
-        var subtitleLine ='<div class="subtitle">' + escText(training.year + '-' + training.season) + '</div>';
-
         var h1Text = training.subtitle || training.title;
+        var chapterCount = (training.chapters && training.chapters.length) || 0;
+        var issueHtml = chapterCount
+          ? '<div class="page-issue"><b>' + chapterCount + '</b><span>篇</span></div>'
+          : '';
 
         var navLinks = '<a href="javascript:void(0)" class="nav-link" title="返回主页" onclick="CXRouter.navigate(\'\')">返回主页</a>' +
           '<a href="javascript:void(0)" class="nav-link active" title="目录">目录</a>';
@@ -1638,8 +1654,11 @@
 
         var html = '<div class="container">' +
           '<div class="header">' +
-          headerH1(h1Text, 'list') +
-          subtitleLine +
+          headerKicker(training) +
+          '<div class="headline-row">' +
+          headerH1(h1Text) +
+          issueHtml +
+          '</div>' +
           '</div>' +
           '<div class="content"><div class="index-page">' +
           '<div class="page-navigation">' + navLinks + '</div>' +
@@ -1719,9 +1738,8 @@
       }
       flushPara();
 
-      var subtitleLine = '<div class="subtitle">' + escText(training.year + '-' + training.season) + '</div>';
       var h1Text = training.subtitle || training.title;
-      var html = '<div class="container"><div class="header">' + headerH1(h1Text, 'flag') + subtitleLine + '</div>' +
+      var html = '<div class="container"><div class="header">' + headerKicker(training) + headerH1(h1Text) + '</div>' +
         '<div class="content"><div class="motto-page">' + nav +
         '<div class="motto-container">' + (paragraphs || '<div class="no-motto">本次训练暂无标语</div>') + '</div>' +
         '</div></div>' +
@@ -1779,7 +1797,6 @@
         navSearchButton() +
         '</div>';
 
-      var subtitleLine = '<div class="subtitle">' + escText(training.year + '-' + training.season) + '</div>';
       var h1Text = training.subtitle || training.title;
 
       // 支持多图（motto_song_images 优先，向后兼容 motto_song_image）
@@ -1806,7 +1823,7 @@
           '</div>';
       }
 
-      var html = '<div class="container"><div class="header">' + headerH1(h1Text, 'music') + subtitleLine + '</div>' +
+      var html = '<div class="container"><div class="header">' + headerKicker(training) + headerH1(h1Text) + '</div>' +
         '<div class="content"><div class="song-page">' + nav +
         '<div class="song-container">' + imagesHtml + '</div></div></div>' +
         buildFooter(training) +
