@@ -28,6 +28,7 @@ var optFolder    = null;
 var optOutput    = null;
 var optYear      = null;
 var optSeason    = null;
+var optCollection = false;
 
 for (var i = 0; i < argv.length; i++) {
   if (argv[i] === '--epub'   && i + 1 < argv.length) { optEpubFile = argv[++i]; continue; }
@@ -35,6 +36,7 @@ for (var i = 0; i < argv.length; i++) {
   if (argv[i] === '--output' && i + 1 < argv.length) { optOutput   = argv[++i]; continue; }
   if (argv[i] === '--year'   && i + 1 < argv.length) { optYear     = argv[++i]; continue; }
   if (argv[i] === '--season' && i + 1 < argv.length) { optSeason   = argv[++i]; continue; }
+  if (argv[i] === '--collection') { optCollection = true; continue; }
 }
 
 if (!optEpubFile || !optFolder || !optOutput) {
@@ -247,8 +249,8 @@ function main() {
     // 添加版本
     td.version = getNowVersion();
 
-    // 标记为非合辑：当前构建的训练默认可直接显示，不需要额外下载
-    td.is_collection = false;
+    // 历史合辑训练标记为需要额外下载；普通批次保持直接可用
+    td.is_collection = optCollection;
 
     // ── 复制标语诗歌图片 ────────────────────────────────────────────────────
     fs.mkdirSync(optOutput, { recursive: true });
@@ -281,7 +283,7 @@ function main() {
       chapter_count: (td.chapters || []).length,
       images:        mottoImages,
       version:       td.version,
-      is_collection: false,
+      is_collection: optCollection,
       source:        'epub'
     };
 

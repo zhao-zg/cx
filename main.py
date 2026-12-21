@@ -360,6 +360,32 @@ def find_matching_txt_in_history(batch_folder_name, resource_dir='resource'):
     return None
 
 
+def find_matching_epub_in_history(batch_folder_name, resource_dir='resource'):
+    """
+    从 resource/历史合辑/ 中查找与批次文件夹匹配的 EPUB 文件。
+
+    文件名规则与 TXT 相同：YYYY-M-*.epub 或 YYYY-MM-*.epub。
+    """
+    m = re.match(r'^(\d{4})-(\d{2})', batch_folder_name)
+    if not m:
+        return None
+
+    year = m.group(1)
+    seq_with_pad = m.group(2)
+    seq = str(int(seq_with_pad))
+    history_dir = os.path.join(resource_dir, '历史合辑', year)
+    if not os.path.isdir(history_dir):
+        return None
+
+    for f in sorted(os.listdir(history_dir)):
+        if not f.lower().endswith('.epub'):
+            continue
+        if re.match(rf'^{re.escape(year)}-(?:{re.escape(seq_with_pad)}|{re.escape(seq)})-', f):
+            return os.path.join(history_dir, f)
+
+    return None
+
+
 def find_all_numbered_documents(folder_path, base_filename):
     """
     查找所有带编号的文档，如 晨兴.doc, 晨兴2.doc, 晨兴3.doc
@@ -853,7 +879,7 @@ def extract_hymn_numbers_from_txt(txt_path):
     return hymn_numbers
 
 
-def process_batch_epub(batch_folder, config, batch_config, safe_batch_name, epub_file):
+def process_batch_epub(batch_folder, config, batch_config, safe_batch_name, epub_file, is_collection=False):
     """
     使用 EPUB 文件生成 training.json，调用 Node.js 脚本。
     与 process_batch_txt 同架构：require epub-importer.js，避免 Python 重写导致逻辑分叉。
@@ -882,6 +908,8 @@ def process_batch_epub(batch_folder, config, batch_config, safe_batch_name, epub
         cmd.extend(['--year', str(batch_config['year'])])
     if batch_config.get('season'):
         cmd.extend(['--season', str(batch_config['season'])])
+    if is_collection:
+        cmd.append('--collection')
 
     print(f"  调用 Node.js 解析 EPUB 文件...")
     try:
@@ -1149,8 +1177,16 @@ def process_batch(batch_folder, config, bible_dict: BibleDict = None):
         print(f"✓ 找到 TXT 文件（批次目录内）: {os.path.basename(txt_files[0])}")
         return process_batch_txt(batch_folder, config, batch_config, safe_batch_name, txt_file=txt_files[0])
 
-    # 2. 从 resource/历史合辑/ 中按 YYYY-MM 查找匹配的 TXT
+    # 2. 从 resource/历史合辑/ 中按 YYYY-MM 查找匹配的 EPUB（优先）或 TXT
     resource_dir = config.get('resource_dir', config.get('resource_base_dir', 'resource'))
+    matched_epub = find_matching_epub_in_history(batch_name, resource_dir)
+    if matched_epub:
+        print(f"✓ 找到匹配的 EPUB（历史合辑）: {os.path.relpath(matched_epub, resource_dir)}")
+        return process_batch_epub(
+            batch_folder, config, batch_config, safe_batch_name,
+            epub_file=matched_epub, is_collection=True
+        )
+
     matched_txt = find_matching_txt_in_history(batch_name, resource_dir)
     if matched_txt:
         print(f"✓ 找到匹配的 TXT（历史合辑）: {os.path.relpath(matched_txt, resource_dir)}")

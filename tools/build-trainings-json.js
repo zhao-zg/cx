@@ -3,7 +3,7 @@
  * build-trainings-json.js — Node.js 构建时脚本
  *
  * 替代 split_trainings.py --mode json
- * 使用 txt-importer.js + ref-detector.js 解析历史合辑 TXT 文件，
+ * 使用 txt-importer.js + epub-importer.js 解析历史合辑 TXT/EPUB 文件，
  * 为每个训练生成 output/{year}-{seq:02d}/training.json。
  *
  * 用法:
@@ -14,6 +14,7 @@
 
 const fs   = require('fs');
 const path = require('path');
+const childProcess = require('child_process');
 
 // ── 参数解析 ─────────────────────────────────────────────────────────────────
 var yearFilter = null;
@@ -425,6 +426,56 @@ function processFile(filePath, inYearSubdir) {
   return count;
 }
 
+/**
+ * 使用现有批次 EPUB 构建入口解析历史合辑 EPUB，并写入对应的 YYYY-NN 目录。
+ * 与 TXT 处理顺序相反：EPUB 在所有 TXT 完成后处理，以同 year-seq 覆盖 TXT。
+ */
+function processHistoryEpub(filePath, inYearSubdir) {
+  var filename = path.basename(filePath);
+  var ys = extractYearSeqFromFilename(filename);
+  if (!ys) {
+    console.warn('  [跳过] 无法从 EPUB 文件名提取年份/序号: ' + filename);
+    return 0;
+  }
+  if (yearFilter && ys.year !== yearFilter) return 0;
+
+  var seqStr = ys.seq < 10 ? '0' + ys.seq : '' + ys.seq;
+  var outDir = path.join(OUTPUT_DIR, ys.year + '-' + seqStr);
+  var buildEpub = path.join(ROOT, 'tools', 'build-batch-epub.js');
+
+  var result = childProcess.spawnSync(
+    process.execPath,
+    [
+      buildEpub,
+      '--epub', filePath,
+      '--folder', inYearSubdir ? path.dirname(filePath) : RESOURCE_DIR,
+      '--output', outDir,
+      '--year', '' + ys.year,
+      '--collection'
+    ],
+    { cwd: ROOT, encoding: 'utf8', timeout: 180000 }
+  );
+
+  if (result.status !== 0) {
+    var errText = (result.stderr || '').trim();
+    console.warn('  [EPUB 解析失败] ' + filename + (errText ? ': ' + errText : ''));
+    return 0;
+  }
+
+  var trainingPath = path.join(outDir, 'training.json');
+  if (!fs.existsSync(trainingPath)) {
+    console.warn('  [EPUB 解析失败] ' + filename + ': 未生成 training.json');
+    return 0;
+  }
+
+  var td = JSON.parse(fs.readFileSync(trainingPath, 'utf8'));
+  td.is_collection = true;
+  fs.writeFileSync(trainingPath, normalizeSourceAbbr(JSON.stringify(td, null, 2)), 'utf8');
+
+  console.log('  [EPUB] ' + filename + ' → ' + ys.year + '-' + seqStr);
+  return 1;
+}
+
 // ── 8. 主函数 ─────────────────────────────────────────────────────────────────
 function main() {
   if (!fs.existsSync(RESOURCE_DIR)) {
@@ -479,6 +530,24 @@ function main() {
       console.log('  [' + yr + '] ' + txts.length + ' 个文件 → ' + yearCount + ' 个训练');
     }
     total += yearCount;
+  });
+
+  // ── 最后处理 EPUB（覆盖相同 YYYY-NN 的 TXT 结果）────────────────────────
+  var rootEpubs = entries
+    .filter(function(f) { return f.toLowerCase().endsWith('.epub'); })
+    .sort();
+  rootEpubs.forEach(function(f) {
+    total += processHistoryEpub(path.join(RESOURCE_DIR, f), false);
+  });
+
+  years.forEach(function(yr) {
+    var yearDir = path.join(RESOURCE_DIR, yr);
+    var epubs = fs.readdirSync(yearDir)
+      .filter(function(f) { return f.toLowerCase().endsWith('.epub'); })
+      .sort();
+    epubs.forEach(function(f) {
+      total += processHistoryEpub(path.join(yearDir, f), true);
+    });
   });
 
   console.log('\n共写出 ' + total + ' 个训练的 training.json');

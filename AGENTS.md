@@ -16,7 +16,7 @@ resource/{批次}/     tools/build-batch-txt.js      src/parser_improved.py
                                                output/{YYYY-MM}/  HTML + JSON
 ```
 
-生成时优先使用 TXT 文件（先查批次目录，再按 YYYY-MM 匹配 `历史合辑/YYYY/YYYY-NN-*.txt`），无 TXT 时回退到 Word 文档解析；每篇的诗歌图片始终从晨兴 Word 文档提取（TXT 路径下由 `patch-hymn-from-word.py` 后处理）。
+生成时优先使用 EPUB 文件（批次目录及历史合辑匹配均优先 EPUB），然后使用 TXT 文件（先查批次目录，再按 YYYY-MM 匹配 `历史合辑/YYYY/YYYY-NN-*.txt`），无 TXT/EPUB 时回退到 Word 文档解析；每篇的诗歌图片始终从晨兴 Word 文档提取（TXT 路径下由 `patch-hymn-from-word.py` 后处理）。
 
 参考文档：[README.md](README.md) | [QUICK_START.md](QUICK_START.md) | [DEPLOYMENT.md](DEPLOYMENT.md) | [.github/RELEASE_PROCESS.md](.github/RELEASE_PROCESS.md)
 
