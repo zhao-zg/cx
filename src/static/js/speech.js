@@ -1384,59 +1384,68 @@
         //   假成功时 Java 仍每 50ms 推静止 posMs，_lastPosMs>=0 恒成立，
         //   导致超时/重试/降级全部失效（界面在播、实际无声）。
         //   新判据：位置在 5.5 秒内没有任何实际推进即视为「假出声」。
-        var POS_STALL_MS = 5500; // 停滞阈值，须小于下方超时定时器(7000ms)留足触发余量
+        var POS_STALL_MS = 5500; // 停滞阈值，须小于下方停滞检查定时器(7000ms)留足触发余量
+        // ★ 首帧超时与「停滞」分开：从未收到位置只说明 Java 端还在初始化引擎或
+        //   synthesizeToFile 合成首块（Java initTts 轮询上限 15s + 首次合成 3-5s，
+        //   MIUI 等旧机更慢）。旧逻辑 7s 就 stop 重试，会把仍在初始化/合成的引擎
+        //   杀掉，且 stop 触发 ttsStateChanged('stopped') 把 state 置 idle，后续
+        //   重试/降级分支永远不成立（静默卡死在 idle）。这里改为 20s 兜底，期间
+        //   绝不主动 stop，让慢引擎有机会真正出声。
+        var FIRST_POS_TIMEOUT_MS = 20000;
         function posStalled() {
           if (_lastPosMs < 0) return true;            // 从未收到位置
           if (!_lastPosAdvanceAt) return false;       // 刚收到首帧，给宽限
           return (Date.now() - _lastPosAdvanceAt) > POS_STALL_MS;
         }
-        // 超时检测：4 秒停滞记警告，7 秒后自动重试/降级（阈值 5.5s，留足触发余量）
+        // 4 秒停滞记警告（仅日志）
         setTimeout(function() {
           if (posStalled() && gen === _speakGeneration && state === 'playing') {
             console.log('[CXSpeech] \u8b66\u544a: \u4f4d\u7f6f\u505c\u6ede\uff0c\u7b49\u5f85 Java \u54cd\u5e94...');
           }
         }, 4000);
+        // 7 秒检查：已收到位置但位置不再推进 = 鸿蒙 speakDirect「假成功」强信号 → 立即降级。
+        // 从未收到位置（合成/引擎启动尚未完成）不在此处打断，交给 20s 兜底。
         setTimeout(function() {
-          if (!posStalled() || gen !== _speakGeneration || state !== 'playing') return;
-          // ★ 降级判定分两种：
-          //   a) 收到过位置却停滞 = 鸿蒙 speakDirect「假成功」强信号 → 立即降级
-          //   b) 从未收到位置 = 可能是引擎启动慢 → 重试一次，仍失败才降级（保守）
-          var stalledWithPos = (_lastPosMs >= 0 && _lastPosAdvanceAt > 0 && posStalled());
+          if (gen !== _speakGeneration || state !== 'playing') return;
+          if (_lastPosMs < 0) {
+            console.log('[CXSpeech] \u9996\u5e27\u5c1a\u672a\u5230\u8fbe\uff0c\u7ee7\u7eed\u7b49\u5f85\u5f15\u64ce\u521d\u59cb\u5316/\u5408\u6210...');
+            return;
+          }
+          if (!posStalled()) return;
           _nativeTTSFailCount++;
           if (window.CXSpeech && window.CXSpeech._setDiag) {
             window.CXSpeech._setDiag({ posStalled: true, nativeFailCount: _nativeTTSFailCount });
           }
-
-          if (stalledWithPos) {
-            // 强信号：直接降级，不先 stop 再判断。
-            // 否则 NativeTTS.stop() 会触发 ttsStateChanged('stopped') 把 state 置 idle、
-            // 清空 fullText，导致二次确认的 state==='playing' 永不成立而卡死。
-            console.log('[CXSpeech] ★ 位置停滞强信号，立即降级到 Web Speech API');
-            if (window.CXSpeech && window.CXSpeech._setDiag) {
-              window.CXSpeech._setDiag({ lastStallDegrade: true });
-            }
-            degradeToWebSpeech('stall');
+          console.log('[CXSpeech] ★ 位置停滞（已收到位置但未推进），立即降级到 Web Speech API');
+          if (window.CXSpeech && window.CXSpeech._setDiag) {
+            window.CXSpeech._setDiag({ lastStallDegrade: true });
+          }
+          degradeToWebSpeech('stall');
+        }, 7000);
+        // 20 秒兜底：始终无进展（从未收到位置或一直停滞）→ 降级；无 Web Speech 兜底则明确报错复位
+        setTimeout(function() {
+          if (gen !== _speakGeneration || state !== 'playing' || !posStalled()) return;
+          _nativeTTSFailCount++;
+          if (window.CXSpeech && window.CXSpeech._setDiag) {
+            window.CXSpeech._setDiag({ posStalled: true, nativeFailCount: _nativeTTSFailCount });
+          }
+          console.log('[CXSpeech] ★ 启动超时（' + FIRST_POS_TIMEOUT_MS + 'ms 内无进展），失败计数 ' +
+            _nativeTTSFailCount + '/' + _NATIVE_FAIL_THRESHOLD);
+          if (_hasWebSpeechFallback && !useWebSpeech) {
+            degradeToWebSpeech('timeout');
             return;
           }
-
-          // 保守路径：从未收到位置，stop 后重试一次
-          console.log('[CXSpeech] \u8d85\u65f6\u91cd\u8bd5: \u65e0\u4f4d\u7f6f\u54cd\u5e94\uff0c\u53d1\u9001 stop+speak \u91cd\u8bd5');
-          try { NativeTTS.stop(); } catch(e) {}
-          setTimeout(function() {
-            if (gen !== _speakGeneration || state !== 'playing') return;
-            if (_nativeTTSFailCount >= _NATIVE_FAIL_THRESHOLD && _hasWebSpeechFallback && !useWebSpeech) {
-              console.log('[CXSpeech] ★ 重试后仍无响应，降级到 Web Speech API');
-              degradeToWebSpeech('timeout');
-              return;
-            }
-            console.log('[CXSpeech] \u91cd\u8bd5 speak...');
-            try {
-              NativeTTS.speak({ text: segmentText, lang: lang, rate: rate, title: title, artist: artist,
-                startSecs: targetSeconds || 0, totalSecs: totalDuration || 0, loop: isLooping })
-              .catch(function(e) { console.log('[CXSpeech] \u91cd\u8bd5\u5931\u8d25: ' + e); });
-            } catch(e) { console.log('[CXSpeech] \u91cd\u8bd5\u5f02\u5e38: ' + e); }
-          }, 200);
-        }, 7000);
+          // 无 Web Speech 兜底：停止原生播放并明确提示，避免界面假播放
+          stopProgressUpdate();
+          setState('idle');
+          try { NativeTTS.stop(); } catch (e) {}
+          speechTime.textContent = '\u6717\u8bfb\u542f\u52a8\u8d85\u65f6\uff0c\u8bf7\u68c0\u67e5\u7cfb\u7edf\u201c\u6587\u5b57\u8f6c\u8bed\u97f3\u201d\u5f15\u64ce';
+          speechTime.style.color = '#e53e3e';
+          setTimeout(function () {
+            speechTime.textContent = '00:00 / 00:00';
+            speechTime.style.color = '';
+          }, 5000);
+        }, FIRST_POS_TIMEOUT_MS);
 
         // startTime 保持 0：进度条在 Java 端真正开始播放（首个 ttsPosition 到达）前
         // 停留在起始位置，避免合成延迟期间进度条先走再跳回的问题。

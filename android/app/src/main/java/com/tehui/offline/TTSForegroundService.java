@@ -179,6 +179,8 @@ public class TTSForegroundService extends Service {
     private static final int    MAX_SYNTH_FAILURES   = 2;      // 连续 N 次合成失败后切换到 speak() 模式
     private int                 synthFailureCount    = 0;      // 当前会话连续合成失败计数
     private int                 directSpeakCharsDone = 0;      // speak 模式已完成 chunk 的累计字符数
+    private volatile boolean    directChunkStarted    = false;  // speak 模式当前 chunk 是否已收到 onStart
+    private volatile long       directChunkStartWallMs = 0;     // speak 模式当前 chunk 开始播放的墙钟时间戳
 
     // ── HarmonyOS / Huawei device detection ─────────────────────────────────
     private static volatile Boolean sIsHarmonyDevice = null;   // 缓存检测结果（null=未检测）
@@ -474,6 +476,8 @@ public class TTSForegroundService extends Service {
             @Override
             public void onStart(String utteranceId) {
                 if (useSpeakDirect) {
+                    directChunkStarted = true;
+                    directChunkStartWallMs = System.currentTimeMillis();
                     // speak() 模式：音频开始播放，启动位置广播
                     mainHandler.post(() -> {
                         if (!isStopped && !isPaused) {
@@ -775,6 +779,8 @@ public class TTSForegroundService extends Service {
         useSpeakDirect = false;
         synthFailureCount = 0;
         directSpeakCharsDone = 0;
+        directChunkStarted = false;
+        directChunkStartWallMs = 0;
         synthForChunk = -1;
         // ★ 不释放 MediaPlayer 原生资源：startMediaPlayer() 会复用现有实例（reset），
         //   避免 release()+new() 的开销（~30-50ms）。仅 stop 当前播放。
@@ -1247,6 +1253,29 @@ public class TTSForegroundService extends Service {
         tts.setSpeechRate(1.0f);
     }
 
+    /**
+     * 中文语音包探测：仅当引擎明确报告缺数据/不支持 zh-CN 时报错（fail-open）。
+     * 返回 true 表示已上报错误、调用方应立即停止本次播放流程。
+     */
+    private boolean abortIfChineseVoiceMissing() {
+        TextToSpeech t = tts;
+        if (t == null) return false;
+        int av;
+        try {
+            av = t.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE);
+        } catch (Exception e) {
+            return false; // 探测失败放行
+        }
+        if (av == TextToSpeech.LANG_MISSING_DATA || av == TextToSpeech.LANG_NOT_SUPPORTED) {
+            android.util.Log.w("TTSFgSvc", "zh-CN voice data unavailable (av=" + av + "), aborting");
+            emitLog("zh voice pack missing → error (av=" + av + ")");
+            mainHandler.post(() -> notifyError(
+                    "TTS 引擎缺少中文语音包，请在系统设置的「文字转语音」中安装中文语音数据后再试"));
+            return true;
+        }
+        return false;
+    }
+
 
     /**
      * 合成当前 chunkIndex 对应的 chunk 到临时文件（synthesizeToFile）。
@@ -1254,10 +1283,6 @@ public class TTSForegroundService extends Service {
      * N+1 预生成：startMediaPlayer 播放开始后会再次调用 doSynthesizeChunk(chunkIndex+1)。
      */
     private void playChunkOnly() {
-        if (useSpeakDirect) {
-            playDirectSpeakChunk();
-            return;
-        }
         if (!ttsReady || isStopped || isPaused) return;
         // ★ 语音包缺失探测（华为鸿蒙「假成功」修复）：
         //   部分引擎 onInit 回调 SUCCESS 但缺少中文语音数据：synthesizeToFile 产出空 WAV
@@ -1266,21 +1291,11 @@ public class TTSForegroundService extends Service {
         //   在播放入口做权威探测：仅当引擎明确报告缺数据/不支持 zh-CN 时才拦截报错，
         //   探测异常或其他返回值一律放行（fail-open，避免误伤正常设备）。
         //   注意：预合成路径（doSynthesizeChunk）不经过此处，页面加载时不会误触发报错。
-        TextToSpeech t = tts;
-        if (t != null) {
-            int av;
-            try {
-                av = t.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE);
-            } catch (Exception e) {
-                av = 0; // 探测失败放行
-            }
-            if (av == TextToSpeech.LANG_MISSING_DATA || av == TextToSpeech.LANG_NOT_SUPPORTED) {
-                android.util.Log.w("TTSFgSvc", "playChunkOnly: zh-CN voice data unavailable (av=" + av + "), aborting");
-                emitLog("zh voice pack missing → error (av=" + av + ")");
-                mainHandler.post(() -> notifyError(
-                        "TTS 引擎缺少中文语音包，请在系统设置的「文字转语音」中安装中文语音数据后再试"));
-                return;
-            }
+        //   ★ 探测必须在 useSpeakDirect 分支之前：直读模式同样需要中文语音数据。
+        if (abortIfChineseVoiceMissing()) return;
+        if (useSpeakDirect) {
+            playDirectSpeakChunk();
+            return;
         }
         if (chunkIndex >= chunks.size()) {
             notifyFinished();
@@ -1417,6 +1432,7 @@ public class TTSForegroundService extends Service {
     private void playDirectSpeakChunk() {
         TextToSpeech t = tts;
         if (t == null || !ttsReady || isStopped || isPaused) return;
+        if (abortIfChineseVoiceMissing()) return;
         if (chunkIndex >= chunks.size()) {
             mainHandler.post(this::notifyFinished);
             return;
@@ -1426,6 +1442,8 @@ public class TTSForegroundService extends Service {
         setTtsParams();
         // speak 模式下变速通过 setSpeechRate 实现（合成和播放一体，不像 MediaPlayer 可以变速不变调）
         t.setSpeechRate(Math.max(0.1f, playRate));
+        directChunkStarted = false;
+        directChunkStartWallMs = 0;
         int ret = t.speak(text, TextToSpeech.QUEUE_ADD, null, uid);
         if (ret == TextToSpeech.ERROR) {
             // speak() 被拒绝。引擎通常仍会触发 onError 回调 → buildUtteranceListener 中处理。
@@ -1569,13 +1587,15 @@ public class TTSForegroundService extends Service {
         }
         final MediaPlayer finalMp = mp;
         try {
-            if (!reused) {
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build();
-                finalMp.setAudioAttributes(attrs);
-            }
+            // ★ reset() 复用的 MediaPlayer 必须重新设置 AudioAttributes：
+            //   reset() 会清空 AudioAttributes，旧实现只在新建时设置，
+            //   导致 chunk 切换后音频短暂回落到默认 STREAM_MUSIC/USAGE_UNKNOWN，
+            //   部分机型（MIUI 音量策略等）可能因此无声或音量异常。
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build();
+            finalMp.setAudioAttributes(attrs);
             finalMp.setDataSource(file.getAbsolutePath());
             long _beforePrep = System.currentTimeMillis();
             finalMp.prepare(); // 本地文件，同步 prepare() 快且安全
@@ -1824,6 +1844,21 @@ public class TTSForegroundService extends Service {
     }
 
     private long getCurrentPositionMs() {
+        if (useSpeakDirect) {
+            // speak() 模式：位置由墙钟时间推算（说话速率由 setSpeechRate 控制，
+            // 总时长估算已按语速折算成墙钟时间，故 elapsed 不乘 playRate）。
+            if (!directChunkStarted || directChunkStartWallMs <= 0) return chunkStartPositionMs;
+            long elapsed = System.currentTimeMillis() - directChunkStartWallMs;
+            if (elapsed < 0) elapsed = 0;
+            int chunkLen = (chunkIndex < chunks.size()) ? chunks.get(chunkIndex).length() : 0;
+            long totalMs = fullTotalDurationMs > 0 ? fullTotalDurationMs : getTotalDurationMs();
+            long chunkDurMs = (totalTextLength > 0 && totalMs > 0)
+                    ? (long)((double) chunkLen * totalMs / totalTextLength) : 0;
+            long pos = chunkStartPositionMs + elapsed;
+            if (chunkDurMs > 0) pos = Math.min(pos, chunkStartPositionMs + chunkDurMs);
+            if (totalMs > 0) pos = Math.min(pos, totalMs);
+            return pos;
+        }
         if (mediaPlayer != null) {
             try {
                 // MediaPlayer.getCurrentPosition() 返回音频内容位置（ms，以 1x 速率为基准）。

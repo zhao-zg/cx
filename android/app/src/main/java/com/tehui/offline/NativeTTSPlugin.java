@@ -369,8 +369,10 @@ public class NativeTTSPlugin extends Plugin {
         boolean zhAvailable = false;
         try {
             if (tts != null) {
-                zhAvailable = tts.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE) == TextToSpeech.LANG_COUNTRY_AVAILABLE
-                        || tts.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE) == TextToSpeech.LANG_AVAILABLE;
+                int zhAv = tts.isLanguageAvailable(Locale.SIMPLIFIED_CHINESE);
+                zhAvailable = zhAv == TextToSpeech.LANG_COUNTRY_AVAILABLE
+                        || zhAv == TextToSpeech.LANG_AVAILABLE
+                        || zhAv == TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE;
             }
         } catch (Exception ignored) {}
 
