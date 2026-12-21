@@ -1448,26 +1448,26 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
 .headline-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
 .headline-row h1{flex:1;min-width:0}
 .page-issue{display:flex;align-items:baseline;gap:3px;flex:none;padding-top:2px;color:var(--text-muted);font-size:10.5px;line-height:1.2;font-weight:600;letter-spacing:.12em;white-space:nowrap}
-.page-issue b{color:var(--heading);font-size:25px;line-height:1;font-weight:600;letter-spacing:-.02em}
-.container > .header .chapter-title{margin:0;padding:0;background:transparent;border:0;border-radius:0;box-shadow:none;color:var(--heading);font-size:24px;line-height:1.42;font-weight:500;letter-spacing:.01em;text-align:left}
+.page-issue b{color:var(--text-muted);font-size:14px;line-height:1;font-weight:600;letter-spacing:0}
+.container > .header .chapter-title{margin:0;padding:0;background:transparent;border:0;border-radius:0;box-shadow:none;color:var(--heading);font-size:26px;line-height:1.38;font-weight:600;letter-spacing:.01em;text-align:left}
 .container > .header .theme-toggle-btn{position:absolute;top:26px;right:22px;width:40px;height:40px;padding:0;display:flex;align-items:center;justify-content:center;background:transparent;border:1px solid var(--border);border-radius:50%;color:var(--text-muted);opacity:1;z-index:10}
 .container > .header .theme-toggle-btn:hover{background:transparent;border-color:var(--border-strong);color:var(--heading);opacity:1}
 .container > .header .theme-toggle-btn:active{background:transparent}
 .container > .header .theme-toggle-btn svg{width:19px;height:19px}
-#homeView .header-kicker{margin-bottom:0}
+#homeView .header-kicker{min-height:0;margin-bottom:0;font-size:9.5px;line-height:1.4;letter-spacing:.12em}
 #homeView .container > .header .theme-toggle-btn{top:26px;right:22px}
 .container > .content{width:100%;max-width:764px;flex:1 0 auto;margin:0 auto;padding:0 22px}
 #homeView .footer{max-width:none}
 .container > .footer{width:100%;max-width:764px;margin:0 auto;padding:18px 22px 24px;background:transparent;border-top:1px solid var(--border);border-radius:0;color:var(--text-muted);font-size:11px;line-height:1.6;text-align:center}
 
 /* ── C. 标签栏 / 朗读条 / 周几栏 ───────────────────────────── */
-.content .page-navigation{display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-start;gap:2px;margin:16px 0 0;padding:0;background:transparent;border:0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);border-radius:0;font-size:13px;box-shadow:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.content .page-navigation{display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-start;gap:2px;margin:16px 0 0;padding:0;background:transparent;border:0;border-top:0;border-bottom:1px solid var(--border);border-radius:0;font-size:13px;box-shadow:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .content .page-navigation .nav-link{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;height:44px;line-height:44px;padding:0 11px;background:transparent;border:0;border-radius:0;color:var(--text-muted);font-size:1em;font-weight:500;font-family:inherit;white-space:nowrap;box-shadow:none;cursor:pointer;transition:color .18s ease}
 .content .page-navigation .nav-link:first-child{padding-left:0}
 .content .page-navigation .nav-link:hover{background:transparent;color:var(--text);box-shadow:none}
 .content .page-navigation .nav-link:active{background:transparent;color:var(--brand)}
 .content .page-navigation .nav-link.active{background:transparent;color:var(--heading);font-weight:600}
-.content .page-navigation .nav-link.active::after{content:"";position:absolute;left:50%;bottom:-1px;width:22px;height:2px;border-radius:1px;background:var(--brand);transform:translateX(-50%)}
+.content .page-navigation .nav-link.active::after{content:"";position:absolute;left:50%;bottom:-1px;width:24px;height:3px;border-radius:1px;background:var(--brand);transform:translateX(-50%)}
 .content .page-navigation .nav-link:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px}
 .content .page-navigation .nav-link#cx-search-btn{flex:0 0 40px;width:40px;height:44px;line-height:44px;margin-left:auto;padding:0;background:transparent;color:var(--text-muted);font-size:1em}
 .content .page-navigation .nav-link#cx-search-btn:hover{background:transparent;color:var(--heading)}
@@ -1495,7 +1495,7 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
 .content .day-navigation .day-link:hover{background:transparent;color:var(--text)}
 .content .day-navigation .day-link:active{background:transparent;color:var(--brand)}
 .content .day-navigation .day-link.active{background:transparent;border-color:transparent;color:var(--heading);font-weight:600}
-.content .day-navigation .day-link.active::after{content:"";position:absolute;left:50%;bottom:-1px;width:18px;height:2px;border-radius:1px;background:var(--brand);transform:translateX(-50%)}
+.content .day-navigation .day-link.active::after{content:"";position:absolute;left:50%;bottom:-1px;width:20px;height:3px;border-radius:1px;background:var(--brand);transform:translateX(-50%)}
 
 /* ── D. 阅读面：去掉填充块，标题靠字号与留白分层 ─────────── */
 .content .outline-page,.content .morning-revival-page,.content .details-page,.content .hymn-page,.content .message-page,.content .ministry-page,.content .motto-page,.content .song-page,.content .index-page{padding:0;margin:0;max-width:none}
@@ -1509,12 +1509,12 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
 .content .ministry-subtitle{margin:18px 0 10px;color:var(--heading);font-size:1em;font-weight:600;letter-spacing:.02em;line-height:1.6;text-align:left}
 .content .section-content{margin:12px 0 16px}
 
-.content .section-level1,.content .outline-item.level-1{font-size:1.12em;font-weight:600;line-height:1.5;margin:18px 0 12px;margin-left:0;padding-left:1.1em;padding-right:.3em;text-indent:-1.1em;color:var(--heading);text-align:left}
-.content .section-level2,.content .outline-item.level-2{font-size:1.07em;font-weight:600;line-height:1.56;margin:15px 0 10px;margin-left:8px;padding-left:1.1em;padding-right:.3em;text-indent:-1.1em;color:var(--heading-soft);text-align:left}
-.content .section-level3,.content .outline-item.level-3{font-size:1.03em;font-weight:500;line-height:1.62;margin:12px 0 9px;margin-left:16px;padding-left:1em;padding-right:.3em;text-indent:-1em;color:var(--heading-soft);text-align:left}
-.content .section-level4,.content .outline-item.level-4{font-size:1em;font-weight:500;line-height:1.7;margin:10px 0 7px;margin-left:24px;padding-left:1em;padding-right:.3em;text-indent:-1em;color:var(--heading-muted);text-align:left}
-.content .section-level5,.content .outline-item.level-5{font-size:.97em;font-weight:400;line-height:1.75;margin:8px 0 6px;margin-left:32px;padding-left:1em;padding-right:.3em;text-indent:-1em;color:var(--heading-muted);text-align:left}
-.content .section-level6,.content .outline-item.level-6{font-size:.94em;font-weight:400;line-height:1.8;margin:7px 0 5px;margin-left:40px;padding-left:1em;padding-right:.3em;text-indent:-1em;color:var(--text-muted);text-align:left}
+.content .section-level1,.content .outline-item.level-1{font-size:1.111em;font-weight:600;line-height:1.5;margin:18px 0 12px;margin-left:0;padding-left:1.1em;padding-right:.3em;text-indent:-1.1em;color:var(--heading);text-align:left}
+.content .section-level2,.content .outline-item.level-2{font-size:1.056em;font-weight:600;line-height:1.56;margin:15px 0 10px;margin-left:8px;padding-left:1.1em;padding-right:.3em;text-indent:-1.1em;color:var(--heading-soft);text-align:left}
+.content .section-level3,.content .outline-item.level-3{font-size:1em;font-weight:500;line-height:1.62;margin:12px 0 9px;margin-left:16px;padding-left:1em;padding-right:.3em;text-indent:-1em;color:var(--heading-soft);text-align:left}
+.content .section-level4,.content .outline-item.level-4{font-size:.97em;font-weight:500;line-height:1.7;margin:10px 0 7px;margin-left:24px;padding-left:1em;padding-right:.3em;text-indent:-1em;color:var(--heading-muted);text-align:left}
+.content .section-level5,.content .outline-item.level-5{font-size:.94em;font-weight:400;line-height:1.75;margin:8px 0 6px;margin-left:32px;padding-left:1em;padding-right:.3em;text-indent:-1em;color:var(--heading-muted);text-align:left}
+.content .section-level6,.content .outline-item.level-6{font-size:.9em;font-weight:400;line-height:1.8;margin:7px 0 5px;margin-left:40px;padding-left:1em;padding-right:.3em;text-indent:-1em;color:var(--text-muted);text-align:left}
 .content .content-text{margin:15px 0;padding-inline:0;text-indent:1.8em;font-size:1em;font-weight:400;line-height:1.86;color:var(--text);text-align:justify}
 .content .outline-node-content .outline-content-text{margin:2px 0 13px;padding-left:1.6em;font-size:1em;font-weight:400;line-height:1.86;color:var(--text);text-align:justify}
 .content .outline-item.level-1.cx-search-target,.content .outline-item.level-2.cx-search-target{padding-left:calc(1.1em + 5px)}
@@ -1566,7 +1566,7 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
     .container{width:calc(100% - 64px);max-width:920px;min-height:calc(100vh - 64px);border:1px solid var(--border);border-radius:20px}
     .container > .header{padding-top:34px}
     .container > .header h1{font-size:34px}
-    .container > .header .chapter-title{font-size:27px;line-height:1.36}
+    .container > .header .chapter-title{font-size:28px;line-height:1.32}
     .container > .header .theme-toggle-btn{top:34px}
     #homeView .container > .header .theme-toggle-btn{top:34px;right:46px}
     .header-kicker{line-height:40px}
