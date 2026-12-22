@@ -27,7 +27,7 @@
         body{padding:env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px)}
         @media(min-width:1024px){body{padding:28px 0 36px}}
         .container{padding:0;overflow:hidden}
-        #homeView .container{max-width:1060px}
+        #homeView .container{max-width:1060px;min-height:auto}
         #homeView .header{max-width:none;margin:0;padding:26px 22px 0;border:0;border-radius:0;color:var(--text)}
         .home-title-row{display:flex;flex-direction:column;align-items:stretch;gap:16px;margin-top:18px}
         .home-title-block{min-width:0}
@@ -35,12 +35,11 @@
         #homeView .cx-search-trigger{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 0 10px;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;color:var(--text-muted);font:inherit;font-size:13px;line-height:1.5;text-align:left;cursor:pointer;box-shadow:none;-webkit-tap-highlight-color:transparent}
         #homeView .cx-search-trigger .cx-icon{width:17px;height:17px;color:var(--text-muted);flex:none}
         #homeView .cx-search-trigger:active{color:var(--brand);border-bottom-color:var(--brand);background:transparent}
-        #homeView .content{padding:0;max-width:none;flex:1;display:flex;flex-direction:column}
-        #homeView .trainings-grid{display:flex;flex-direction:column;flex:1;gap:0;margin:0;background:transparent;border-radius:0;overflow:visible}
+        #homeView .content{padding:0;max-width:none;flex:0 0 auto;display:flex;flex-direction:column}
+        #homeView .trainings-grid{display:flex;flex-direction:column;flex:0 0 auto;gap:0;margin:0;background:transparent;border-radius:0;overflow:visible}
         .cx-year-group{display:flex;flex-direction:column;flex:0 0 auto;min-height:0}
         .cx-year-header-row{display:flex;align-items:flex-end;gap:14px;padding:18px 22px 8px;margin:0;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;color:var(--text-muted);font-size:12px;line-height:1.3;letter-spacing:.12em;text-transform:uppercase}
         .cx-year-header-row .year{font-size:32px;line-height:.9;font-weight:600;letter-spacing:-.03em;color:var(--heading-soft);font-variant-numeric:tabular-nums;text-transform:none}
-        .cx-year-header-row .year-label{font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--text-muted);padding-bottom:4px}
         .cx-year-header-row .year-meta{margin-left:auto;font-size:12px;letter-spacing:.04em;text-transform:none;color:var(--text-muted);padding-bottom:4px;white-space:nowrap}
         .training-card{flex:0 0 auto;display:flex;background:var(--surface);overflow:visible;transition:background-color .2s}
         .training-card-wrapper{display:flex;align-items:stretch;flex:1;min-width:0}
@@ -51,9 +50,12 @@
         .training-month:empty{display:none}
         .training-title-row{display:flex;align-items:center;gap:12px;margin:0}
         .training-card .title{font-size:17px;color:var(--heading);line-height:1.45;font-weight:600;letter-spacing:.005em;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;border-radius:0;min-height:0;flex:1}
-        .training-title-row .arrow{margin-left:0;color:var(--text-muted);font-weight:400;flex:none;display:inline-flex;align-items:center;opacity:.55}
+        .training-title-row .arrow{margin-left:0;color:var(--text-muted);font-weight:400;flex:none;display:inline-flex;align-items:center;opacity:.7}
         .training-title-row .arrow .cx-icon{width:16px;height:16px}
-        .training-count{display:block;margin-top:2px;font-size:12px;line-height:1.4;color:var(--text-muted);letter-spacing:.02em}
+        .training-count{display:block;margin-top:2px;font-size:13px;line-height:1.4;color:var(--text-muted);letter-spacing:.02em}
+        .training-card:hover .title,.training-link:active .title{color:var(--brand)}
+        .training-card:hover .training-month,.training-link:active .training-month{color:var(--brand)}
+        .training-card:hover .training-title-row .arrow,.training-link:active .training-title-row .arrow{opacity:1}
         .skeleton-item{padding:16px 22px;border-bottom:1px solid var(--border)}
         .skeleton-line{height:18px;background:linear-gradient(90deg,var(--surface-alt) 25%,var(--muted) 50%,var(--surface-alt) 75%);background-size:200% 100%;animation:shimmer 1.5s infinite;border-radius:2px;margin-bottom:8px}
         .skeleton-line.short{width:30%;height:14px}
@@ -76,11 +78,11 @@
             #homeView .cx-search-trigger{width:300px;padding-bottom:8px}
             .cx-year-header-row{padding:22px 46px 10px;gap:16px}
             .cx-year-header-row .year{font-size:38px}
-            .cx-year-header-row .year-label,.cx-year-header-row .year-meta{font-size:12px}
+            .cx-year-header-row .year-meta{font-size:12px}
             .training-link{padding:12px 46px;min-height:68px;gap:14px}
             .training-month{width:30px;font-size:19px}
             .training-card .title{font-size:18px}
-            .training-count{font-size:12px}
+            .training-count{font-size:13px}
             #homeView .footer{padding:20px 46px 24px;font-size:12px}
         }
         /* 清除数据对话框（cx-dialog-mask/cx-dialog/title/desc 已移入 style.css 统一管理）*/
@@ -470,7 +472,6 @@
                         currentYear=yr;groupOpen=true;
                         html+='<div class="cx-year-group"><div class="cx-year-header-row">'+
                             '<span class="year">'+yr+'</span>'+
-                            '<span class="year-label">年度目录</span>'+
                             '<span class="year-meta">'+yearCount(yr)+' 个系列</span>'+
                             '</div>';
                     }else if(!yr&&!groupOpen){

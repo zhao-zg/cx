@@ -1501,12 +1501,11 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
 .content .outline-page,.content .morning-revival-page,.content .details-page,.content .hymn-page,.content .message-page,.content .ministry-page,.content .motto-page,.content .song-page,.content .index-page{padding:0;margin:0;max-width:none}
 .content .outline-content{margin-top:14px}
 .content .feeding-section,.content .reading-section{margin:18px 0 22px}
-.content .feeding-section h4,.content .reading-section h4{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:0;border:0;background:transparent;color:var(--text-muted);font-size:1em;font-weight:600;letter-spacing:.05em;line-height:1.6;text-align:left}
-.content .feeding-section h4::before,.content .reading-section h4::before{content:"";flex:none;width:16px;height:2px;border-radius:1px;background:var(--brand)}
+.content .feeding-section h4,.content .reading-section h4{display:block;margin:16px 0 12px;padding:0 0 8px;border:0;border-bottom:2px solid var(--section-divider);background:transparent;color:var(--heading);font-size:1.05em;font-weight:600;letter-spacing:.04em;line-height:1.6;text-align:center}
 .content .message-content{margin-top:14px;font-size:1em;line-height:1.86;text-align:justify}
 .content .details-content{margin-top:14px;font-size:1em;line-height:1.86}
 .content .ministry-content{margin-top:14px;font-size:1em;line-height:1.86;text-align:justify}
-.content .ministry-subtitle{margin:18px 0 10px;color:var(--heading);font-size:1em;font-weight:600;letter-spacing:.02em;line-height:1.6;text-align:left}
+.content .ministry-subtitle{margin:18px 0 10px;color:var(--heading);font-size:1em;font-weight:600;letter-spacing:.02em;line-height:1.6;text-align:center}
 .content .section-content{margin:12px 0 16px}
 
 .content .section-level1,.content .outline-item.level-1{font-size:1.111em;font-weight:600;line-height:1.5;margin:18px 0 12px;margin-left:0;padding-left:1.1em;padding-right:.3em;text-indent:-1.1em;color:var(--heading);text-align:left}
@@ -1535,31 +1534,33 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
 .content .toc-list{display:block;margin:0;padding:0;background:transparent;border-radius:0;overflow:visible}
 .content .toc-item{display:flex;align-items:center;gap:12px;min-height:56px;padding:12px 0;background:transparent;border-bottom:1px solid var(--border);color:inherit;text-decoration:none}
 .content .toc-item:hover,.content .toc-item:active{background:transparent;color:var(--text)}
-.content .toc-num{flex:none;min-width:44px;color:var(--brand);font-size:12px;line-height:1.2;font-weight:600;letter-spacing:.08em;white-space:nowrap}
-.content .toc-title{flex:1;min-width:0;color:var(--text);font-size:16px;line-height:1.6;font-weight:500}
+.content .toc-item:hover .toc-title,.content .toc-item:active .toc-title{color:var(--brand)}
+.content .toc-item:hover .toc-arrow,.content .toc-item:active .toc-arrow{color:var(--brand)}
+.content .toc-num{flex:none;min-width:44px;color:var(--brand);font-size:14px;line-height:1.2;font-weight:600;letter-spacing:.08em;white-space:nowrap}
+.content .toc-title{flex:1;min-width:0;color:var(--text);font-size:17px;line-height:1.6;font-weight:500}
 .content .toc-title .cx-icon,.content .toc-item .toc-arrow{flex:none}
 .content .toc-item .toc-arrow{margin-left:auto;color:var(--text-muted);display:inline-flex;align-items:center}
 .content .toc-item .toc-arrow .cx-icon{width:16px;height:16px}
 
 /* 辅助视图：诗歌、标语、详情等沿用同一无填充阅读语言 */
-.content .hymn-info{margin:16px 0;padding:8px 0 16px;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;text-align:left;box-shadow:none}
+.content .hymn-info{margin:16px 0;padding:8px 0 16px;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;text-align:center;box-shadow:none}
 .content .hymn-info h3{font-size:1.05em;font-weight:600;color:var(--heading);margin-bottom:10px}
 .content .click-hint{margin-top:8px;color:var(--text-muted);font-size:12px;text-align:center}
 .content .hymn-image img,.content .song-image,.content .image-viewer-img{box-shadow:none;border-radius:4px}
 .content .hymn-lyrics,.content .hymn-note,.content .no-content,.content .motto-container,.content .song-container,.content .no-motto{background:transparent;border-radius:0;box-shadow:none}
-.content .hymn-lyrics{margin-top:16px;padding:14px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
+.content .hymn-lyrics{margin-top:16px;padding:14px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);text-align:center}
 .content .hymn-note{margin:16px 0;padding:4px 0 4px 14px;border-left:2px solid var(--border)}
 .content .hymn-note p{color:var(--text-soft);font-size:.82em;line-height:1.8}
 .content .hymn-note p .cx-icon{color:var(--brand)}
-.content .hymn-number{background:transparent;border-radius:0;padding:0;color:var(--text-muted);font-size:.95em;margin:10px 0;text-align:left}
-.content .hymn-number-display{font-size:.9em;color:var(--text-muted);margin:10px 0}
+.content .hymn-number{background:transparent;border-radius:0;padding:0;color:var(--text-muted);font-size:.95em;margin:10px 0;text-align:center}
+.content .hymn-number-display{font-size:.9em;color:var(--text-muted);margin:10px 0;text-align:center}
 .content .hymn-lyric-line{font-size:1em;line-height:2;color:var(--text);text-align:center}
 .content .hymn-stanza-num{color:var(--brand);font-weight:600}
 .content .motto-page,.content .song-page{padding:0}
 .content .motto-container,.content .song-container,.content .no-motto{padding:8px 0 20px}
-.content .motto-paragraph{padding:8px 0;margin:0 0 10px;color:var(--text);font-size:1em;line-height:2}
+.content .motto-paragraph{padding:8px 0;margin:0 0 10px;color:var(--text);font-size:1.05em;line-height:2.1}
 .content .song-image-wrapper{padding:8px 0}
-.content .no-content{padding:28px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);color:var(--text-muted);text-align:center}
+.content .no-content{padding:28px 0;border:0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);color:var(--text-muted);text-align:center}
 
 /* ── E. 桌面端 ─────────────────────────────────────────────── */
 @media(min-width:1024px){
@@ -1587,7 +1588,9 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
     .content .section-level6,.content .outline-item.level-6{margin-left:90px;padding-left:1.5em;text-indent:-1.5em}
     .content .content-text{font-size:1em}
     .content .toc-item{min-height:58px;padding:12px 0}
-    .content .toc-title{font-size:17px}
+    .content .toc-num{font-size:15px}
+    .content .toc-title{font-size:18px}
+    .content .motto-paragraph{font-size:1.15em;line-height:2.4}
     .container > .footer{padding:20px 22px 26px;font-size:12px}
     .content .bottom-control-bar .loop-btn{width:34px;height:34px;min-width:34px;min-height:34px}
     .content .bottom-control-bar .control-btn{width:38px;height:38px}
