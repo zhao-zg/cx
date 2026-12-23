@@ -1042,15 +1042,38 @@ div.pair-bilingual .pair-en,div.pair-bilingual .pair-en *{text-align:left}
 .cx-float-nav.show{transform:translateY(0);pointer-events:auto}
 
 /* 第 1 行：标题 + 设置齿轮 横向排列，齿轮尺寸与 theme-toggle-btn 一致 */
-.cx-float-nav-head{display:flex;align-items:center;gap:8px;padding:2px 4px 0}
-.cx-float-nav-title{flex:1 1 auto;min-width:0;font-size:12px;font-weight:600;color:var(--text-secondary);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em;padding-left:8px;border-left:2px solid var(--brand)}
+.cx-float-nav-head{display:flex;align-items:center;gap:8px;padding:2px 4px 0;max-width:920px;margin:0 auto;width:100%}
+.cx-float-nav-title{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;color:var(--text-secondary);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em;padding-left:8px;border-left:2px solid var(--brand)}
 
 .cx-float-tts-bar{position:fixed;bottom:0;left:0;right:0;z-index:989;transform:translateY(100%);transition:transform .25s cubic-bezier(.4,0,.2,1);pointer-events:none}
 .cx-float-tts-bar.show{transform:translateY(0);pointer-events:auto}
-.cx-float-tts-bar .bottom-control-bar{margin:0;border-radius:0;border-left:none;border-right:none;border-top:1px solid var(--border);box-shadow:0 -4px 14px rgba(15,23,42,.08);padding:4px 8px max(4px,env(safe-area-inset-bottom)) 8px}
+.cx-float-tts-bar .bottom-control-bar{margin:0;gap:10px;min-height:54px;border-radius:0;border-left:none;border-right:none;border-top:1px solid var(--border);border-bottom:0;box-shadow:0 -4px 14px rgba(15,23,42,.08);padding:7px max(22px,calc((100vw - 720px)/2)) max(0px,env(safe-area-inset-bottom)) max(22px,calc((100vw - 720px)/2))}
+.cx-float-tts-bar .bottom-control-bar .control-btn{width:38px;height:38px;min-width:38px;min-height:38px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none;background:transparent;border:1px solid var(--border);border-radius:50%;color:var(--text-soft);font-size:15px;box-shadow:none}
+.cx-float-tts-bar .bottom-control-bar .control-btn:hover{background:transparent;border-color:var(--border-strong);color:var(--heading)}
+.cx-float-tts-bar .bottom-control-bar .control-btn:active{background:transparent;transform:none}
+.cx-float-tts-bar .bottom-control-bar .play-pause-btn{width:38px;height:38px;border-color:var(--border-strong);color:var(--heading)}
+.cx-float-tts-bar .bottom-control-bar .loop-btn{width:32px;height:32px;min-width:32px;min-height:32px;border:0;border-radius:0;background:transparent;color:var(--text-muted)}
+.cx-float-tts-bar .bottom-control-bar .loop-btn:hover{background:transparent;color:var(--brand)}
+.cx-float-tts-bar .bottom-control-bar .loop-btn.active{background:transparent;border-color:transparent;color:var(--brand);box-shadow:none}
+.cx-float-tts-bar .bottom-control-bar .progress-section{gap:10px}
+.cx-float-tts-bar .bottom-control-bar .progress-column{gap:4px}
+.cx-float-tts-bar .bottom-control-bar .progress-bar{width:100%;height:2px;padding:7px 0;margin:1px 0 0;box-sizing:content-box;background:var(--control-track-bg);background-clip:content-box;border-radius:2px}
+.cx-float-tts-bar .bottom-control-bar .progress-bar::-moz-range-track{height:2px;background:var(--control-track-bg);border-radius:2px}
+.cx-float-tts-bar .bottom-control-bar .progress-bar::-webkit-slider-thumb{width:10px;height:10px;border-radius:50%;background:var(--brand);box-shadow:none}
+.cx-float-tts-bar .bottom-control-bar .progress-bar::-moz-range-thumb{width:10px;height:10px;border:0;border-radius:50%;background:var(--brand);box-shadow:none}
+.cx-float-tts-bar .bottom-control-bar .speech-time{margin-top:0;padding-left:0;color:var(--text-muted);font-size:13px;font-weight:500}
+.cx-float-tts-bar .bottom-control-bar .control-select{min-width:44px;min-height:30px;padding:3px 6px;background:transparent;border:1px solid var(--border);border-radius:8px;color:var(--text-soft);font-size:13px;font-weight:500}
 
 /* tab 行：克隆自页面目录栏，只保留按钮样式，去掉外框背景/边框/圆角/阴影 */
-.cx-float-nav .page-navigation{flex:0 0 auto;margin:0;padding:2px 0;display:flex;flex-wrap:nowrap;overflow:visible;width:100%;background:transparent;border:none;border-radius:0;box-shadow:none}
+.cx-float-nav .page-navigation{flex:0 0 auto;margin:0 auto;padding:2px 0;display:flex;flex-wrap:nowrap;overflow:visible;width:100%;max-width:920px;background:transparent;border:none;border-radius:0;box-shadow:none}
+.cx-float-nav .page-navigation .nav-link{flex:0 0 auto;height:44px;line-height:44px;padding:0 11px;border-radius:0;background:transparent}
+.cx-float-nav .page-navigation .nav-link:first-child{padding-left:0}
+.cx-float-nav .page-navigation .nav-link:active{background:transparent;color:var(--brand)}
+.cx-float-nav .page-navigation .nav-link.active{color:var(--heading)}
+.cx-float-nav .page-navigation .nav-link.active::after{width:24px;height:3px;bottom:-1px}
+.cx-float-nav .page-navigation .nav-link#cx-search-btn{flex:0 0 40px;width:40px;min-width:40px;margin-left:auto;padding:0;background:transparent}
+.cx-float-nav .page-navigation .nav-link#cx-search-btn:hover{background:transparent;color:var(--heading)}
+.cx-float-nav .page-navigation .nav-link#cx-search-btn .cx-icon{width:18px;height:18px}
 /* 浮动栏是快捷导航，show() 会 focus 首个 tab（返回），去掉 focus 蓝圈避免视觉干扰 */
 .cx-float-nav .nav-link:focus,.cx-float-nav .nav-link:focus-visible{outline:none}
 
@@ -1502,8 +1525,8 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
 .content .bottom-control-bar .progress-bar::-moz-range-track{height:2px;background:var(--control-track-bg);border-radius:2px}
 .content .bottom-control-bar .progress-bar::-webkit-slider-thumb{width:10px;height:10px;border-radius:50%;background:var(--brand);box-shadow:none}
 .content .bottom-control-bar .progress-bar::-moz-range-thumb{width:10px;height:10px;border:0;border-radius:50%;background:var(--brand);box-shadow:none}
-.content .bottom-control-bar .speech-time{margin-top:0;padding-left:0;color:var(--text-muted);font-size:12px;font-weight:500}
-.content .bottom-control-bar .control-select{min-width:44px;min-height:30px;padding:3px 6px;background:transparent;border:1px solid var(--border);border-radius:8px;color:var(--text-soft);font-size:12px;font-weight:500}
+.content .bottom-control-bar .speech-time{margin-top:0;padding-left:0;color:var(--text-muted);font-size:13px;font-weight:500}
+.content .bottom-control-bar .control-select{min-width:44px;min-height:30px;padding:3px 6px;background:transparent;border:1px solid var(--border);border-radius:8px;color:var(--text-soft);font-size:13px;font-weight:500}
 
 .content .day-navigation{display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-start;gap:0;margin:0;padding:0;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;font-size:14px;box-shadow:none;overflow:visible}
 .content .day-navigation .day-link{position:relative;display:flex;align-items:center;justify-content:center;flex:1 1 0;min-width:0;height:44px;padding:0 4px;background:transparent;border:0;border-radius:0;color:var(--text-muted);font-size:1em;font-weight:500;white-space:nowrap;cursor:pointer;transition:color .18s ease}
@@ -1591,8 +1614,13 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
     .content .page-navigation .nav-link:first-child{padding-left:0}
     .content .bottom-control-bar{gap:12px}
     .content .bottom-control-bar .progress-section{gap:12px}
-    .content .bottom-control-bar .speech-time{font-size:12px}
-    .content .bottom-control-bar .control-select{min-width:46px;min-height:32px;padding:4px 8px;font-size:12px}
+.content .bottom-control-bar .speech-time{font-size:13px}
+.content .bottom-control-bar .control-select{min-width:46px;min-height:32px;padding:4px 8px;font-size:13px}
+    .cx-float-tts-bar .bottom-control-bar{gap:12px}
+    .cx-float-tts-bar .bottom-control-bar .progress-section{gap:12px}
+    .cx-float-tts-bar .bottom-control-bar .control-select{min-width:46px;min-height:32px;padding:4px 8px;font-size:13px}
+    .cx-float-tts-bar .bottom-control-bar .loop-btn{width:34px;height:34px;min-width:34px;min-height:34px}
+    .cx-float-tts-bar .bottom-control-bar .control-btn{width:38px;height:38px}
     .content .day-navigation .day-link{height:46px}
     .content .feeding-section,.content .reading-section{margin:20px 0 26px}
     .content .section-level1,.content .outline-item.level-1{margin-left:10px;padding-left:1.75em;text-indent:-1.75em}
