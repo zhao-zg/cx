@@ -44,6 +44,16 @@ MIN_TRAINING_MONTH = 4
 MEDIA_EXTENSIONS = ('.pptx', '.ppt', '.mp4', '.mp3', '.png', '.jpg', '.jpeg', '.webp', '.pdf', '.docx', '.doc')
 # 新增 doc_type 集合（与 documents/aggregated 初始化、type_labels、--only 帮助文本保持同步）
 MEDIA_DOC_TYPES = ('ppt', 'pdf', 'video', 'audio', 'image', 'doc')
+# 自动下载默认排除的大体积音视频类型（不入库；用户显式 --only video/audio 时仍可下载）
+DEFAULT_EXCLUDED_DOC_TYPES = ('video', 'audio')
+# 已存在且超过该大小的文件跳过重复下载 MD5 校验（避免每次全量重下大文件）
+MAX_MD5_RECHECK_BYTES = 2 * 1024 * 1024
+# 子页下钻请求间隔（秒）；429 由 load_page_blocks 指数退避兜底
+DRILL_DELAY_SECONDS = 0.2
+# 页面水合/点击下载超时（毫秒）
+INTERACTIVE_WAIT_TIMEOUT_S = 30
+DOWNLOAD_START_TIMEOUT_MS = 12000
+CLICK_TIMEOUT_MS = 5000
 NOTION_TOKEN = os.getenv('NOTION_TOKEN', 'v03%3AeyJhbGciOiJkaXIiLCJraWQiOiJwcm9kdWN0aW9uOnRva2VuLXYzOjIwMjQtMTEtMDciLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0..ST-Isd0_hRgIVz7FFliobA.gJdJhpEgvTHQWQlAsMENC6E1LAB46Y94LlziqE6Z6II-KTUv8X2ywrq_7hioHPSXzDFLGje9Uggd3jl5MfOUho8C8O8IiscKqogJJZQICwypZXQs3Yuev7J_5ta95u43Plfqsnp6NNaNKh2UeFNsO32ep3mCSOglmnSMb94yRaI6xhTnyRZq9V7RTPGrVaPNbpaIr3fRJtH3NQ5eFTyDgrg7hTBX6Lpcn5hv3R7ECan8SSn1ZSHRFoXNpxYNXKx56RWF-BxdpwAz0bITzdCBJJXn54AmbaQqP_YJh1i7sPFJIcGX_9Hq_cRDR74fbjKh3GKHO14ZpOQVE41WpwMMVhMt-HDvwJUwRadBYRTHdTE.4GPzA8xpek2Et5k0lTbQyFJdszLayX0L5pVKDlsRzVw')
 SIGNED_URL_CACHE: Dict[str, str] = {}
 
@@ -456,7 +466,8 @@ def process_resource_page(session: requests.Session, resource: Dict[str, str],
 
 
 def process_collection_row(session: requests.Session, row: Dict[str, Any],
-                           seen_audio_ids: Set[str]) -> Dict[str, List[Dict[str, Any]]]:
+                           seen_audio_ids: Set[str],
+                           blocks_cache: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, List[Dict[str, Any]]]:
     """处理 collection_view 数据库的一行。
 
     资源行（标题含「资源」）：标题含「资源」时直接走 process_resource_page 的
@@ -477,8 +488,11 @@ def process_collection_row(session: requests.Session, row: Dict[str, Any],
         return documents
 
     print(f"      [行] {title} -> 递归收集媒体资源")
+    if blocks_cache is None:
+        blocks_cache = {}
     blocks = load_page_blocks(session, row_id)
     media_types = ('audio', 'video', 'image', 'embed')
+    visited: Set[str] = set()
 
     def _walk_media(block, blocks_map, depth=0):
         if not block or depth > 12:
@@ -486,6 +500,11 @@ def process_collection_row(session: requests.Session, row: Dict[str, Any],
         val = block.get('value', {})
         btype = val.get('type')
         block_id = val.get('id')
+        # 去重：同一块（含循环引用/多路径可达）只遍历一次
+        if block_id:
+            if block_id in visited:
+                return
+            visited.add(block_id)
         if btype == 'file':
             collect_file(block, documents, '', row_context=True)
             return
@@ -528,10 +547,14 @@ def process_collection_row(session: requests.Session, row: Dict[str, Any],
         # 故 blocks_map 里取不到 page 子页内部的媒体块，必须 load_page_blocks 下钻
         # （晨兴喂养等分区下音频挂在周天子页 page 块内；分类页内部还有分类子页）
         if btype == 'page' and val.get('content'):
-            time.sleep(1.0)  # 子页下钻限速，降低 429 概率（每行约 18 次下钻）
-            sub_blocks = load_page_blocks(session, block_id)
-            for sub_child_id in get_children(sub_blocks, block_id):
-                _walk_media(sub_blocks.get(sub_child_id), sub_blocks, depth + 1)
+            # 子页下钻结果缓存跨行复用；同页只请求一次，降低扫描耗时
+            cached = blocks_cache.get(block_id)
+            if cached is None:
+                time.sleep(DRILL_DELAY_SECONDS)
+                cached = load_page_blocks(session, block_id)
+                blocks_cache[block_id] = cached
+            for sub_child_id in get_children(cached, block_id):
+                _walk_media(cached.get(sub_child_id), cached, depth + 1)
             return
         # 容器（toggle/列表）/列布局等：在当前 blocks_map 里递归遍历含 content 的块
         for child_id in val.get('content', []) or []:
@@ -550,9 +573,10 @@ def process_collection_row(session: requests.Session, row: Dict[str, Any],
 def process_collection_rows(session: requests.Session, rows: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
     """处理 collection_view 的全部行，聚合文档。audio 按 file_id 全局去重。"""
     seen_audio_ids: Set[str] = set()
+    blocks_cache: Dict[str, Dict[str, Any]] = {}
     aggregated: Dict[str, List[Dict[str, Any]]] = {}
     for row in rows:
-        docs = process_collection_row(session, row, seen_audio_ids)
+        docs = process_collection_row(session, row, seen_audio_ids, blocks_cache=blocks_cache)
         for key, value in docs.items():
             if value:
                 aggregated.setdefault(key, [])
@@ -1348,6 +1372,14 @@ def download_motto_image(session: requests.Session, motto_page: Dict[str, str], 
     return True
 
 
+def exclude_docs_by_default(docs: List[Dict[str, Any]], only_types: Sequence[str]) -> List[Dict[str, Any]]:
+    """默认排除大体积音视频；用户显式 --only video/audio 时保留其下载。"""
+    explicitly_requested = {t.strip() for t in only_types if t.strip()}
+    if explicitly_requested & set(DEFAULT_EXCLUDED_DOC_TYPES):
+        return docs
+    return [d for d in docs if d.get('doc_type') not in DEFAULT_EXCLUDED_DOC_TYPES]
+
+
 def filter_docs_by_type(all_docs: List[Dict[str, Any]], only_types: Sequence[str]) -> List[Dict[str, Any]]:
     """按 doc_type 过滤文档清单（--only 参数用）。
     
@@ -1446,9 +1478,11 @@ def download_notion_documents(base_url: str, only_images: bool = False, pdb_mode
             # Playwright 用 resource_id 打开页面找文件卡片——传训练页 id 会打开训练页，
             # 页面上没有资源行文件 → 点击/附件 URL 全部 404。
             seen_audio_ids: Set[str] = set()
+            only_row_blocks_cache: Dict[str, Dict[str, Any]] = {}
             for row in selected:
                 row_id = row.get('value', {}).get('id', '')
-                aggregated = process_collection_row(session, row, seen_audio_ids)
+                aggregated = process_collection_row(session, row, seen_audio_ids,
+                                                    blocks_cache=only_row_blocks_cache)
                 if any(aggregated.values()):
                     all_docs.extend(download_documents(session, aggregated, folder_name,
                                                        training['id'], row_id))
@@ -1639,7 +1673,7 @@ def _page_interactive(page) -> bool:
         return False
 
 
-def wait_for_interactive_page(page, timeout_s: int = 60) -> bool:
+def wait_for_interactive_page(page, timeout_s: int = INTERACTIVE_WAIT_TIMEOUT_S) -> bool:
     """轮询等待页面水合为交互版，期间滚动触发懒渲染。
 
     Notion 渲染是渐进式的：SSR HTML 先出，JS 接管与虚拟列表渲染
@@ -1667,7 +1701,7 @@ def expand_collapsed_toggles(page) -> None:
         for i in range(opens.count()):
             try:
                 opens.nth(i).click(timeout=3000)
-                time.sleep(0.4)
+                time.sleep(0.2)
             except Exception:
                 continue
     except Exception:
@@ -1703,10 +1737,10 @@ def click_file_download(page, filename: str):
             locator = get_locator()
             if locator.count() == 0:
                 continue
-            locator.scroll_into_view_if_needed()
+            locator.scroll_into_view_if_needed(timeout=CLICK_TIMEOUT_MS)
             time.sleep(0.4)
-            with page.expect_download(timeout=25000) as dl_info:
-                locator.click(timeout=8000, force=True)
+            with page.expect_download(timeout=DOWNLOAD_START_TIMEOUT_MS) as dl_info:
+                locator.click(timeout=CLICK_TIMEOUT_MS, force=True)
             return dl_info.value
         except Exception as e:
             print(f"    点击下载（{label}）失败: {str(e)[:70]}")
@@ -1754,7 +1788,7 @@ def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
                 page.goto(resource_url, wait_until='domcontentloaded', timeout=60000)
                 page.wait_for_load_state('domcontentloaded')
                 # 等待水合为交互版（边等边滚触发懒渲染）
-                if not wait_for_interactive_page(page, timeout_s=60):
+                if not wait_for_interactive_page(page, timeout_s=INTERACTIVE_WAIT_TIMEOUT_S):
                     print("[WARN] 页面未水合为交互版（Notion SSR/loser 降级），点击下载可能失败")
                 # 展开折叠标题 + 再滚动一轮（展开会新增内容，需重新触发渲染）
                 expand_collapsed_toggles(page)
@@ -1785,6 +1819,11 @@ def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
                 
                 # 检查文件是否已存在
                 if target_path.exists() and target_path.stat().st_size > 0:
+                    # 大文件已存在直接跳过，避免每次重新下载做 MD5 校验
+                    if target_path.stat().st_size > MAX_MD5_RECHECK_BYTES:
+                        print(f"  [OK] 已存在且为大文件，跳过重复校验: {filename}")
+                        total_success += 1
+                        continue
                     print(f"  文件已存在: {filename}, 检查MD5...")
                     existing_md5 = calculate_file_md5(target_path)
                     try:
@@ -1825,7 +1864,7 @@ def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
                     if dl is None:
                         # 重试一次：等待水合/展开/滚动后再点（渐进渲染下
                         # 首次点击可能早于卡片渲染完成）
-                        wait_for_interactive_page(page, timeout_s=20)
+                        wait_for_interactive_page(page, timeout_s=10)
                         expand_collapsed_toggles(page)
                         scroll_full_page(page)
                         dl = click_file_download(page, original_filename)
@@ -1847,7 +1886,7 @@ def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
                     print(f"  下载失败 {filename}: {e}")
                     total_failed += 1
 
-                time.sleep(1)
+                time.sleep(0.3)
         
         browser.close()
     
@@ -1914,6 +1953,12 @@ def main() -> None:
         if args.only:
             dropped = len(all_docs) - len(filtered)
             print(f"[ONLY] 类型过滤: {len(all_docs)} -> {len(filtered)} 个（跳过 {dropped} 个其他类型）")
+        # 自动下载默认排除视频/音频（仓库不保存媒体文件，避免每次白下载/点击超时）
+        before_exclude = len(filtered)
+        filtered = exclude_docs_by_default(filtered, args.only)
+        if len(filtered) != before_exclude:
+            print(f"[SKIP] 默认排除视频/音频: 跳过 {before_exclude - len(filtered)} 个"
+                  f"（如需下载请显式使用 --only video/audio）")
         if args.dry_run:
             print(f"\n[DRY-RUN] 共找到 {len(filtered)} 个待下载文档:")
             for doc in filtered[:20]:
