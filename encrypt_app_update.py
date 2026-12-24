@@ -45,7 +45,8 @@ def obfuscate_with_javascript_obfuscator(input_file, output_file):
         '--self-defending', 'true',
         '--simplify', 'true',
         '--split-strings', 'true',
-        '--split-strings-chunk-length', '5'
+        '--split-strings-chunk-length', '5',
+        '--seed', '20241225'
     ]
     
     try:
@@ -99,6 +100,7 @@ def obfuscate_file(source_file, level='full'):
             '--transform-object-keys', 'true',
             '--simplify', 'true',
             '--self-defending', 'true',
+            '--seed', '20241225',
         ]
     else:
         # full：最强保护，用于 remote-config.js（体积小，承受得起膨胀）
@@ -127,6 +129,7 @@ def obfuscate_file(source_file, level='full'):
             '--string-array-wrappers-type', 'function',
             '--string-array-threshold', '1',
             '--transform-object-keys', 'true',
+            '--seed', '20241225',
             '--unicode-escape-sequence', 'false',
             '--self-defending', 'true',
             '--simplify', 'true',
