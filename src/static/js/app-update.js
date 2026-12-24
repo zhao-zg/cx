@@ -1326,6 +1326,22 @@
     
     // PWA 更新检查对话框
     AppUpdate.showPwaUpdateDialog = function(options) {
+        // 热更容器：内容与应用壳由 CXHotUpdate 管理，不再走旧的全量缓存更新流程
+        if (window.__CX_HOT_CONTAINER__ && window.CXHotUpdate) {
+            var hotStatus = (options && options.statusEl) || null;
+            if (hotStatus) { hotStatus.textContent = '正在检查热更...'; hotStatus.className = 'cache-status'; }
+            window.CXHotUpdate.refreshContent().then(function () {
+                return window.CXHotUpdate.checkShell();
+            }).then(function () {
+                if (hotStatus) { hotStatus.textContent = '热更检查完成'; hotStatus.className = 'cache-status success'; }
+            }).catch(function (e) {
+                if (hotStatus) {
+                    hotStatus.textContent = '热更检查失败: ' + ((e && e.message) || '网络不可用');
+                    hotStatus.className = 'cache-status error';
+                }
+            });
+            return;
+        }
         var root = (options && options.root) || './';
         var extStatusEl = (options && options.statusEl) || null;
 

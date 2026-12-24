@@ -38,9 +38,15 @@
         #homeView .content{padding:0;max-width:none;flex:0 0 auto;display:flex;flex-direction:column}
         #homeView .trainings-grid{display:flex;flex-direction:column;flex:0 0 auto;gap:0;margin:0;background:transparent;border-radius:0;overflow:visible}
         .cx-year-group{display:flex;flex-direction:column;flex:0 0 auto;min-height:0}
-        .cx-year-header-row{display:flex;align-items:flex-end;gap:14px;padding:18px 22px 8px;margin:0;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;color:var(--text-muted);font-size:12px;line-height:1.3;letter-spacing:.12em;text-transform:uppercase}
+        .cx-year-header-row{display:flex;align-items:flex-end;gap:14px;width:100%;box-sizing:border-box;padding:18px 22px 8px;margin:0;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;color:var(--text-muted);font-family:inherit;font-size:12px;line-height:1.3;letter-spacing:.12em;text-transform:uppercase;text-align:left;cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent}
         .cx-year-header-row .year{font-size:32px;line-height:.9;font-weight:600;letter-spacing:-.03em;color:var(--heading-soft);font-variant-numeric:tabular-nums;text-transform:none}
         .cx-year-header-row .year-meta{margin-left:auto;font-size:12px;letter-spacing:.04em;text-transform:none;color:var(--text-muted);padding-bottom:4px;white-space:nowrap}
+        .cx-year-header-row:hover .year,.cx-year-header-row:active .year{color:var(--brand)}
+        .cx-year-header-row:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+        .cx-year-chevron{display:inline-flex;align-items:center;margin-left:-6px;padding-bottom:3px;color:var(--text-muted);transition:transform .18s ease}
+        .cx-year-chevron .cx-icon{width:16px;height:16px}
+        .cx-year-header-row[aria-expanded="true"] .cx-year-chevron{transform:rotate(90deg)}
+        .cx-year-cards[hidden]{display:none}
         .training-card{flex:0 0 auto;display:flex;background:var(--surface);overflow:visible;transition:background-color .2s}
         .training-card-wrapper{display:flex;align-items:stretch;flex:1;min-width:0}
         .training-link{display:flex;align-items:center;gap:12px;padding:12px 22px;min-height:64px;text-decoration:none;color:inherit;flex:1;min-width:0;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;transition:background-color .2s}
@@ -139,6 +145,8 @@
         #backToTop:hover{color:var(--brand);border-color:var(--interactive-soft-border)}
         #backToTop .cx-icon{width:18px;height:18px}
         #backToTop:active{opacity:.75}
+        /* 上下浮动边栏（快捷导航 + 朗读条）显示期间让位，收起后恢复 */
+        html.cx-float-bars-visible #backToTop{opacity:0;visibility:hidden;pointer-events:none;transform:translateY(8px)}
     </style>
 </head>
 <body>
@@ -255,6 +263,7 @@
     <script src="js/bookmark.js"></script>
     <script src="js/nav-stack.js"></script>
     <script src="js/auto-progress.js"></script>
+    <script src="js/home-year-groups.js"></script>
 
     <!-- APK 更新（仅在 APP / PWA 中加载） -->
     <script>(function(){
@@ -282,7 +291,7 @@
         './js/remote-config.js','./js/sponsor-schedule.js','./js/sponsor-core.js','./js/usage-stats-core.js','./js/nav-stack.js','./js/race-fastest.js',
         './js/icons.js',
         './js/bible-dict.js','./js/highlight.js','./js/bookmark.js',
-        './js/auto-progress.js',
+        './js/auto-progress.js','./js/home-year-groups.js',
         './js/txt-importer.js','./js/resource-pack.js',
         './vendor/localforage.min.js','./vendor/jszip.min.js',
         './icons/icon-192.png','./icons/icon-512.png'
@@ -433,6 +442,7 @@
         function renderTrainings(data){
             var grid=document.getElementById('trainingsGrid');
             if(!grid)return;
+            if(window.CXHomeYearGroups)window.CXHomeYearGroups.bindGrid(grid);
             var allTrainings=data.trainings||[];
             // 只显示最新 N 个「转换训练」（排除合辑，合辑需下载后才显示）
             var displayTrainings=allTrainings.filter(function(t){return!t.is_collection;}).slice(0,window.CX_MAX_LATEST_TRAININGS||5);
@@ -463,24 +473,17 @@
 
             function buildGridHtml(list){
                 if(!list.length)return'<div class="home-status">暂无训练内容</div>';
-                var html='',currentYear=null,groupOpen=false;
-                function yearCount(y){return list.filter(function(t){return String(t.year||'')===y;}).length;}
-                list.forEach(function(t){
-                    var yr=String(t.year||'');
-                    if(yr&&yr!==currentYear){
-                        if(groupOpen)html+='</div>';
-                        currentYear=yr;groupOpen=true;
-                        html+='<div class="cx-year-group"><div class="cx-year-header-row">'+
-                            '<span class="year">'+yr+'</span>'+
-                            '<span class="year-meta">'+yearCount(yr)+' 个系列</span>'+
-                            '</div>';
-                    }else if(!yr&&!groupOpen){
-                        groupOpen=true;html+='<div class="cx-year-group">';
-                    }
-                    html+=buildCard(t);
+                var hyg=window.CXHomeYearGroups;
+                if(!hyg){
+                    var plain='';
+                    list.forEach(function(t){plain+=buildCard(t);});
+                    return plain;
+                }
+                var grouped=hyg.groupByYear(list);
+                var expanded=hyg.resolveExpanded(grouped,hyg.readToggles());
+                return hyg.renderGroupsHtml(grouped,expanded,buildCard,{
+                    chevron:window.CX_ICON?window.CX_ICON('chevron-right'):'▸'
                 });
-                if(groupOpen)html+='</div>';
-                return html;
             }
 
             // 构建训练页面列表（仅最新 7 个，供 PWA 缓存用）
@@ -932,6 +935,7 @@
     }
 
     function showMandatoryInstallDialog(mode,targetVersion){
+        if(window.__CX_HOT_CONTAINER__)return;
         if(document.getElementById('cxInstallMask'))return;
         var icons={install:(window.CX_ICON?window.CX_ICON('package'):''),update:(window.CX_ICON?window.CX_ICON('refresh-cw'):'')};
         var titles={install:'首次安装缓存',update:'缓存更新中'};
@@ -989,6 +993,7 @@
     window.CX.refreshPwaCache=function(version){showMandatoryInstallDialog('update',version);};
 
     function checkPwaStartupCache(){
+        if(window.__CX_HOT_CONTAINER__)return;
         if(!CX_ENV.isStandalone||CX_ENV.isCapacitorApp||!('caches' in window))return;
         var storedVersion=null;try{storedVersion=localStorage.getItem('cx_pwa_version');}catch(e){}
         // 关闭自动检查更新时：跳过版本变更检测（不请求 version.json 检查新版本），
@@ -1034,7 +1039,7 @@
     }
 
     // 注册 Service Worker（非 Capacitor 原生环境）
-    if('serviceWorker' in navigator){
+    if('serviceWorker' in navigator && !window.__CX_HOT_CONTAINER__){
         var _isNativeApp=!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
         if(_isNativeApp){
             // Capacitor WebView 不支持 SW，跳过注册
