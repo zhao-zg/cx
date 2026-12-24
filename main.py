@@ -1493,6 +1493,7 @@ def generate_main_index(config, batch_results):
         'bible-dict.js', 'speech.js', 'highlight.js', 'outline.js',
         'scripture-popup.js', 'toc-redirect.js', 'font-control.js',
         'search.js', 'image-utils.js', 'bookmark.js', 'auto-progress.js',
+        'home-year-groups.js',
         # SPA-specific
         'ref-detector.js', 'training-enricher.js', 'router.js', 'bilingual.js', 'renderer.js',
         # 本地 TXT 导入
@@ -1509,6 +1510,15 @@ def generate_main_index(config, batch_results):
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(js_dir, js_file))
     print(f"✓ 共享 JS 文件已复制到 js/")
+
+    # ── 热更共享 JS → output/js/shared/（不参与混淆）────────────────────
+    shared_update_src = os.path.join('src', 'static', 'js', 'shared')
+    if os.path.isdir(shared_update_src):
+        shared_update_dst = os.path.join(js_dir, 'shared')
+        if os.path.isdir(shared_update_dst):
+            shutil.rmtree(shared_update_dst)
+        shutil.copytree(shared_update_src, shared_update_dst)
+        print(f"✓ 热更共享 JS 已复制到 js/shared/")
 
     # ── remote-config.js ──────────────────────────────────────────────────
     remote_servers = config.get('remote_servers', {})
@@ -2039,6 +2049,23 @@ def main():
                                   usage_stats=normalize_usage_stats_config(config))
         except Exception as e:
             print(f"⚠ 版本信息生成失败: {e}")
+
+    # ── 热更启动壳：output-boot/（APK webDir）与 PWA 引导根 output/app/ ──
+    try:
+        import sys as _sys
+        _cx_root = os.path.dirname(os.path.abspath(__file__))
+        if _cx_root not in _sys.path:
+            _sys.path.insert(0, _cx_root)
+        from scripts.build_boot_shell import build_boot_shell
+        _boot = build_boot_shell(
+            _cx_root, 'cx', os.path.join(_cx_root, 'output-boot'),
+            root=os.path.abspath(config['output_dir']),
+            web_out=os.path.join(os.path.abspath(config['output_dir']), 'app'),
+        )
+        print(f"✓ 启动壳已生成: shell={_boot['shellVersion']} data={_boot['dataVersion']}")
+    except Exception as e:
+        print(f"✗ 启动壳生成失败: {e}")
+        raise
     
     print("="*60)
     
