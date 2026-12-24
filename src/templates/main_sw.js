@@ -59,6 +59,8 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const normalizedUrl = normalizeUrl(request.url);
   const path = request.url.startsWith(SCOPE) ? new URL(request.url).pathname.slice(SCOPE_PATH.length) : null;
+  // PWA 引导壳部署在 /app/（引导 SW scope），业务 SW 不得拦截
+  if (path !== null && /(^|\/)app(\/|$)/.test(path)) return;
 
   // 版本检查不能用离线旧版本冒充当前部署。
   if (path === 'version.json') {

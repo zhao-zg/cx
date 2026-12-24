@@ -1,9 +1,9 @@
-﻿{
+{
   "name": "晨读信息合集",
   "short_name": "晨读",
   "description": "晨读信息合集 - 所有训练总览",
-  "start_url": "./",
-  "scope": "./",
+  "start_url": "./app/",
+  "scope": "./app/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#f6f7fb",
