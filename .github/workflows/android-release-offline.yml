@@ -1,4 +1,4 @@
-﻿name: 构建离线版APK
+name: 构建离线版APK
 
 on:
   push:
@@ -161,7 +161,8 @@ jobs:
         PLUGIN_DIR="android/app/src/main/java/com/tehui/offline"
         for f in MainActivity.java ApkInstallerPlugin.java ImageSaverPlugin.java \
                   NativeTTSPlugin.java TTSForegroundService.java \
-                  CrashReporter.java CrashLogPlugin.java; do
+                  CrashReporter.java CrashLogPlugin.java \
+                  ShellPlugin.java ShellRouteProcessor.java; do
           if [ -f "$PLUGIN_DIR/$f" ]; then
             echo "✓ $f 已恢复"
           else
@@ -361,7 +362,8 @@ jobs:
         mkdir -p android/app/src/main/java/com/tehui/offline
         for f in MainActivity.java ApkInstallerPlugin.java ImageSaverPlugin.java \
                   NativeTTSPlugin.java TTSForegroundService.java \
-                  CrashReporter.java CrashLogPlugin.java; do
+                  CrashReporter.java CrashLogPlugin.java \
+                  ShellPlugin.java ShellRouteProcessor.java; do
           git checkout HEAD -- android/app/src/main/java/com/tehui/offline/$f
         done
         
