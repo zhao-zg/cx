@@ -162,7 +162,7 @@ jobs:
         for f in MainActivity.java ApkInstallerPlugin.java ImageSaverPlugin.java \
                   NativeTTSPlugin.java TTSForegroundService.java \
                   CrashReporter.java CrashLogPlugin.java \
-                  ShellPlugin.java ShellRouteProcessor.java; do
+                  HotUpdatePlugin.java; do
           if [ -f "$PLUGIN_DIR/$f" ]; then
             echo "✓ $f 已恢复"
           else
@@ -326,6 +326,8 @@ jobs:
         echo "=== 裁剪后 output/ 目录内容 ==="
         ls output/ | grep -E '^[0-9]{4}-[0-9]{2}$' || echo "(无 YYYY-MM 目录)"
         du -sh output/
+        # 统一热更 v3：裁剪大资源（历史训练/resource-packs 等在线下载），仅热更文件进 APK
+        python scripts/build_hot_release.py --app cx --prune-apk
 
     - name: 同步 Capacitor
       run: |
@@ -363,7 +365,7 @@ jobs:
         for f in MainActivity.java ApkInstallerPlugin.java ImageSaverPlugin.java \
                   NativeTTSPlugin.java TTSForegroundService.java \
                   CrashReporter.java CrashLogPlugin.java \
-                  ShellPlugin.java ShellRouteProcessor.java; do
+                  HotUpdatePlugin.java; do
           git checkout HEAD -- android/app/src/main/java/com/tehui/offline/$f
         done
         

@@ -6,6 +6,26 @@
 const CACHE_NAME = 'cx-main';
 const SCOPE = self.registration.scope;
 const SCOPE_PATH = new URL(SCOPE).pathname;
+const HOT_META_CACHE = 'hot-meta';
+const HOT_META_KEY = 'https://hot.local/meta';
+let _hotMetaCache = null;
+let _hotMetaLoadedAt = 0;
+
+async function readHotMeta(force) {
+  if (!force && _hotMetaCache && (Date.now() - _hotMetaLoadedAt) < 2000) return _hotMetaCache;
+  try {
+    const cache = await caches.open(HOT_META_CACHE);
+    const res = await cache.match(HOT_META_KEY);
+    _hotMetaCache = res ? await res.json() : null;
+  } catch (e) { _hotMetaCache = null; }
+  _hotMetaLoadedAt = Date.now();
+  return _hotMetaCache;
+}
+
+function activeHotCacheFromMeta(meta) {
+  if (meta && meta.app && meta.activeVersion) return 'hot-' + meta.app + '-' + meta.activeVersion;
+  return '';
+}
 
 const CONFIG = {
   TIMEOUT: 5000,
@@ -57,6 +77,10 @@ self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
 
   const request = event.request;
+  // 热更发布文件（release/manifest）始终走网络，不缓存
+  try {
+    if (new URL(request.url).pathname.indexOf('/hot/') !== -1) return;
+  } catch (e) {}
   const normalizedUrl = normalizeUrl(request.url);
   const path = request.url.startsWith(SCOPE) ? new URL(request.url).pathname.slice(SCOPE_PATH.length) : null;
   // PWA 引导壳部署在 /app/（引导 SW scope），业务 SW 不得拦截
@@ -77,7 +101,18 @@ self.addEventListener('fetch', event => {
   const shell = path !== null && (path === '' || path === 'index.html' || path === 'manifest.json'
     || /^(js|css|vendor)\//.test(path));
   const batch = path && /^(\d{4}-\d{2})\//.exec(path);
+  let hotCache = '';
+  async function matchHot() {
+    if (!hotCache) return null;
+    try {
+      const cache = await caches.open(hotCache);
+      return await cache.match(normalizedUrl) || await cache.match(request);
+    } catch (e) { return null; }
+  }
   async function findCached() {
+    // 已激活的热更桶优先于历史缓存，保证内容版本一致
+    const hotHit = await matchHot();
+    if (hotHit) return hotHit;
     // 显式缓存的最新训练优先于历史资源包或旧 SW 写入 cx-main 的同名文件。
     if (batch) {
       const options = { cacheName: 'cx-' + batch[1] };
@@ -113,8 +148,12 @@ self.addEventListener('fetch', event => {
   }
 
   const responsePromise = (async () => {
+    const hotMeta = await readHotMeta();
+    hotCache = activeHotCacheFromMeta(hotMeta);
     if (!shell) return await findCached() || await fetchAndCache();
     // 核心页面及脚本重新验证 HTTP 缓存；离线才使用 Cache Storage。
+    const hotHit = await matchHot();
+    if (hotHit) return hotHit;
     try {
       const response = await fetchAndCache();
       if (response.status < 500) return response;
@@ -150,6 +189,10 @@ self.addEventListener('message', event => {
   if (!event.data) return;
 
   if (event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  if (event.data.type === 'HOT_META_CHANGED') {
+    _hotMetaCache = null;
+    _hotMetaLoadedAt = 0;
+  }
 
   if (event.data.type === 'CLEAR_ALL_CACHES') {
     event.waitUntil(

@@ -387,7 +387,10 @@
         // 跳过时返回 null 表示"未知"，调用方可据此做降级处理（如按钮默认显示）
         if (opts && opts.skipIfAutoCheckOff) {
             try {
-                if (localStorage.getItem('cx_auto_check_update') !== '1') {
+                var _autoCheckOn = (window.CXHotUpdate && typeof window.CXHotUpdate.getAutoCheckSetting === 'function')
+                    ? window.CXHotUpdate.getAutoCheckSetting()
+                    : localStorage.getItem('cx_auto_check_update') === '1';
+                if (!_autoCheckOn) {
                     window.CX_SERVERS_REACHABLE = null; // 未知：未探测
                     // 不写入 _reachabilityCache，让后续手动调用时能真正探测
                     return Promise.resolve(null);
@@ -966,18 +969,19 @@
             var autoCheckToggle  = document.getElementById('autoCheckUpdateToggle');
             if (autoCheckSection) autoCheckSection.style.display = (window.CX_SERVERS_REACHABLE !== false) ? '' : 'none';
             if (autoCheckToggle) {
-                try { autoCheckToggle.checked = localStorage.getItem('cx_auto_check_update') === '1'; } catch(e) {}
+                try {
+                    autoCheckToggle.checked = (window.CXHotUpdate && typeof window.CXHotUpdate.getAutoCheckSetting === 'function')
+                        ? window.CXHotUpdate.getAutoCheckSetting()
+                        : localStorage.getItem('cx_auto_check_update') === '1';
+                } catch(e) {}
                 autoCheckToggle.addEventListener('change', function() {
                     try {
-                        if (this.checked) {
+                        if (window.CXHotUpdate && typeof window.CXHotUpdate.setAutoCheckSetting === 'function') {
+                            window.CXHotUpdate.setAutoCheckSetting(this.checked);
+                        } else if (this.checked) {
                             localStorage.setItem('cx_auto_check_update', '1');
                         } else {
                             localStorage.removeItem('cx_auto_check_update');
-                        }
-                    } catch(e) {}
-                    try {
-                        if (window.CXHotUpdate && typeof window.CXHotUpdate.applyAutoCheckSetting === 'function') {
-                            window.CXHotUpdate.applyAutoCheckSetting();
                         }
                     } catch(e) {}
                 });

@@ -1756,6 +1756,33 @@ class _ThreadOutputRouter(io.TextIOBase):
             pass
 
 
+def inject_hot_config(output_dir, app, app_version, auto_check_default=False):
+    """将统一热更配置注入到 output/index.html 的 CX_HOT_INJECT 占位符。"""
+    index_path = os.path.join(output_dir, 'index.html')
+    if not app_version or not os.path.isfile(index_path):
+        return
+    with open(index_path, 'r', encoding='utf-8') as f:
+        html = f.read()
+    placeholder = '/* CX_HOT_INJECT */'
+    if placeholder not in html:
+        print('⚠ index.html 中未找到 CX_HOT_INJECT 占位符，跳过注入')
+        return
+    parts = str(app_version).split('.')
+    base_line = '.'.join(parts[:2]) if len(parts) >= 2 else str(app_version)
+    cfg = {
+        'app': app,
+        'version': str(app_version),
+        'baseLine': base_line,
+        'autoCheckDefault': bool(auto_check_default),
+        'releasePath': 'hot/release.json',
+    }
+    script = 'window.__CX_HOT__ = ' + json.dumps(cfg, ensure_ascii=False) + ';'
+    html = html.replace(placeholder, script)
+    with open(index_path, 'w', encoding='utf-8') as f:
+        f.write(html)
+    print('✓ 统一热更配置已注入 index.html')
+
+
 def main():
     """主函数"""
     import sys as _sys
@@ -2039,32 +2066,46 @@ def main():
     print(f"\n所有输出文件位于: {config['output_dir']}/")
     
     # 生成版本信息文件
+    version_info = None
     if generate_version_file:
         try:
             print("\n生成版本信息...")
-            generate_version_file(config['output_dir'],
-                                  sponsor_enabled=config.get('sponsor_enabled', True),
-                                  sponsor_schedule=(normalize_sponsor_schedule(config.get('sponsor_schedule'))
-                                                    if config.get('sponsor_schedule') else None),
-                                  usage_stats=normalize_usage_stats_config(config))
+            version_info = generate_version_file(
+                config['output_dir'],
+                sponsor_enabled=config.get('sponsor_enabled', True),
+                sponsor_schedule=(normalize_sponsor_schedule(config.get('sponsor_schedule'))
+                                  if config.get('sponsor_schedule') else None),
+                usage_stats=normalize_usage_stats_config(config),
+            )
         except Exception as e:
             print(f"⚠ 版本信息生成失败: {e}")
 
-    # ── 热更启动壳：output-boot/（APK webDir）与 PWA 引导根 output/app/ ──
+    # ── 统一热更（v3）：注入 window.__CX_HOT__ + 生成 output/hot/ ──
     try:
         import sys as _sys
         _cx_root = os.path.dirname(os.path.abspath(__file__))
+        _out = os.path.abspath(config['output_dir'])
         if _cx_root not in _sys.path:
             _sys.path.insert(0, _cx_root)
-        from scripts.build_boot_shell import build_boot_shell
-        _boot = build_boot_shell(
-            _cx_root, 'cx', os.path.join(_cx_root, 'output-boot'),
-            root=os.path.abspath(config['output_dir']),
-            web_out=os.path.join(os.path.abspath(config['output_dir']), 'app'),
-        )
-        print(f"✓ 启动壳已生成: shell={_boot['shellVersion']} data={_boot['dataVersion']}")
+        app_version = None
+        if isinstance(version_info, dict):
+            app_version = version_info.get('apk_version') or version_info.get('version')
+        if not app_version:
+            try:
+                with open(os.path.join(_cx_root, 'app_config.json'), 'r', encoding='utf-8') as f:
+                    app_version = json.load(f).get('version')
+            except Exception:
+                pass
+        inject_hot_config(_out, 'cx', app_version, auto_check_default=False)
+        from scripts.build_hot_release import build_hot_release, cleanup_legacy_output
+        removed = cleanup_legacy_output(_cx_root, _out)
+        if removed:
+            print(f"✓ 已清理旧热更产物: {', '.join(removed)}")
+        _hot = build_hot_release(_cx_root, 'cx', _out)
+        print(f"✓ 热更清单已生成: {_hot['version']} files={_hot['fileCount']} "
+              f"total={_hot['totalSize'] / 1048576:.2f}MB")
     except Exception as e:
-        print(f"✗ 启动壳生成失败: {e}")
+        print(f"✗ 热更产物生成失败: {e}")
         raise
     
     print("="*60)

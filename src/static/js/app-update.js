@@ -428,7 +428,7 @@
             // 不等固定延迟：复用启动时的版本探测，探测完成（含竞速结束）后自动执行
             // 若启动时未探测（如自动检查刚开启），silentCheckUpdate 内部会主动探测一次
             try {
-                if (localStorage.getItem('cx_auto_check_update') === '1') {
+                if (!window.CXHotUpdate && localStorage.getItem('cx_auto_check_update') === '1') {
                     AppUpdate.silentCheckUpdate();
                 }
             } catch(e) {}
@@ -1188,7 +1188,7 @@
     // Cloudflare 更新检查
     AppUpdate.showCloudflareUpdateDialog = function(options) {
         // 热更容器：统一走 CXHotUpdate 检查（用户确认后再更新）；forceLegacy 用于用户确认后的整包更新
-        if (window.__CX_HOT_CONTAINER__ && window.CXHotUpdate && !(options && options.forceLegacy)) {
+        if (window.CXHotUpdate && !(options && options.forceLegacy)) {
             if (typeof window.CXHotUpdate.checkForUpdates === 'function') {
                 window.CXHotUpdate.checkForUpdates({ manual: true });
             }
@@ -1334,7 +1334,7 @@
     // PWA 更新检查对话框
     AppUpdate.showPwaUpdateDialog = function(options) {
         // 热更容器：内容与应用壳由 CXHotUpdate 管理，不再走旧的全量缓存更新流程
-        if (window.__CX_HOT_CONTAINER__ && window.CXHotUpdate && !(options && options.forceLegacy)) {
+        if (window.CXHotUpdate && !(options && options.forceLegacy)) {
             var hotStatus = (options && options.statusEl) || null;
             if (typeof window.CXHotUpdate.checkForUpdates === 'function') {
                 window.CXHotUpdate.checkForUpdates({ manual: true, statusEl: hotStatus });
@@ -1423,7 +1423,7 @@
     // ── 静默后台检查更新（自动检查更新偏好设置开启时调用）────────────
     AppUpdate.silentCheckUpdate = function() {
         // 热更容器：自动检查由 CXHotUpdate.checkForUpdates 统一管理，不再重复请求
-        if (window.__CX_HOT_CONTAINER__) return;
+        if (window.CXHotUpdate) return;
         // 同会话已弹过则跳过
         try { if (sessionStorage.getItem('cx_update_toast_shown')) return; } catch(e) {}
 
@@ -1530,7 +1530,7 @@
     // PWA standalone 页面无 AppUpdate.init 启动路径，补充自动检查
     (function() {
         var isCapacitor = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-        if (isCapacitor) return; // Capacitor 由 init() 处理
+        if (isCapacitor || window.CXHotUpdate) return; // v3 统一热更接管自动检查
         var isStandalone = (window.navigator.standalone === true) ||
                            (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches ||
                                                   window.matchMedia('(display-mode: fullscreen)').matches ||

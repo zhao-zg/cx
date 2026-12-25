@@ -233,11 +233,13 @@
     <!-- 脚本 -->
     <!-- 构建注入 APP_VERSION（generate_version.py 替换），供使用统计等模块读取 -->
     <script>/* CX_APP_VERSION_INJECT */</script>
+    <script>/* CX_HOT_INJECT */</script>
     <script src="js/image-utils.js"></script>
     <script src="js/remote-config.js"></script>
     <script src="js/sponsor-schedule.js"></script>
   <script src="js/sponsor-core.js"></script>
     <script src="js/usage-stats-core.js"></script>
+    <script src="js/shared/hot-update.js"></script>
     <script src="js/race-fastest.js"></script>
     <script src="vendor/localforage.min.js"></script>
     <script src="js/icons.js"></script>
@@ -289,6 +291,7 @@
         './js/dev-console.js','./js/theme-toggle.js','./js/search.js','./js/speech.js',
         './js/outline.js','./js/scripture-popup.js','./js/image-utils.js',
         './js/remote-config.js','./js/sponsor-schedule.js','./js/sponsor-core.js','./js/usage-stats-core.js','./js/nav-stack.js','./js/race-fastest.js',
+        './js/shared/hot-update.js',
         './js/icons.js',
         './js/bible-dict.js','./js/highlight.js','./js/bookmark.js',
         './js/auto-progress.js','./js/home-year-groups.js',
@@ -344,7 +347,11 @@
     // 但 APK 升级时必须强制走网络（旧缓存 trainings.json 与新版不匹配）
     (function(){
         var _autoCheck;
-        try { _autoCheck = localStorage.getItem('cx_auto_check_update') === '1'; } catch(e) { _autoCheck = false; }
+        try {
+            _autoCheck = (window.CXHotUpdate && typeof window.CXHotUpdate.getAutoCheckSetting === 'function')
+                ? window.CXHotUpdate.getAutoCheckSetting()
+                : localStorage.getItem('cx_auto_check_update') === '1';
+        } catch(e) { _autoCheck = false; }
         var _isCapacitor=!!(window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App);
         function loadTrainingsFromNetwork(){
             fetch('trainings.json?t='+Date.now(),CX_ENV.isCapacitorApp?undefined:{cache:'no-cache'})
@@ -935,7 +942,6 @@
     }
 
     function showMandatoryInstallDialog(mode,targetVersion){
-        if(window.__CX_HOT_CONTAINER__)return;
         if(document.getElementById('cxInstallMask'))return;
         var icons={install:(window.CX_ICON?window.CX_ICON('package'):''),update:(window.CX_ICON?window.CX_ICON('refresh-cw'):'')};
         var titles={install:'首次安装缓存',update:'缓存更新中'};
@@ -992,41 +998,6 @@
     }
     window.CX.refreshPwaCache=function(version){showMandatoryInstallDialog('update',version);};
 
-    function checkPwaStartupCache(){
-        if(window.__CX_HOT_CONTAINER__)return;
-        if(!CX_ENV.isStandalone||CX_ENV.isCapacitorApp||!('caches' in window))return;
-        var storedVersion=null;try{storedVersion=localStorage.getItem('cx_pwa_version');}catch(e){}
-        // 关闭自动检查更新时：跳过版本变更检测（不请求 version.json 检查新版本），
-        // 但首次安装（无本地版本）仍需走网络，否则 PWA 无法离线使用
-        var _autoCheckOff;try{_autoCheckOff=localStorage.getItem('cx_auto_check_update')!=='1';}catch(e){_autoCheckOff=false;}
-        if(_autoCheckOff && storedVersion) return;
-        // 复用全局版本缓存，避免重复请求 version.json
-        var versionPromise=(window.CX&&window.CX.getVersionInfo)?window.CX.getVersionInfo():fetch('./version.json?t='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();});
-        versionPromise
-            .then(function(v){
-                if(!v)return; // getVersionInfo 降级失败时返回 null
-                var remoteVersion=v.version||v.apk_version;
-                var targetVersion=remoteVersion||storedVersion;
-                var versionChanged=remoteVersion&&storedVersion!==remoteVersion;
-                if(versionChanged){
-                    if(storedVersion){
-                        // 已有旧版本，有新版本：弹提示，让用户决定是否更新
-                        _showPwaUpdateReady();
-                    } else {
-                        // 首次安装或清除数据后：强制缓存（无历史数据，必须安装）
-                        showMandatoryInstallDialog('install',targetVersion);
-                    }
-                    return;
-                }
-                waitForTrainings(5000).then(function(trainings){var n=window.CX_MAX_LATEST_TRAININGS||trainings.length;var converted=trainings.filter(function(t){return!t.is_collection;});return verifyCacheIntegrity(converted.slice(0,n));})
-                    .then(function(result){if(!result.ok){var m=storedVersion?'update':'install';showMandatoryInstallDialog(m,targetVersion);}})
-                    .catch(function(){});
-            })
-            .catch(function(err){
-                if(!storedVersion){var b=document.getElementById('cxOfflineBanner');if(b){b.classList.add('show');var d=b.querySelector('.cx-banner-dismiss');if(d)d.addEventListener('click',function(){b.classList.remove('show');});}}
-            });
-    }
-
     // PWA 更新就绪通知（SW 更新或版本号变化时调用）
     // 使用 toast 横幅提示而非直接弹出更新对话框
     function _showPwaUpdateReady(){
@@ -1039,81 +1010,36 @@
     }
 
     // 注册 Service Worker（非 Capacitor 原生环境）
-    if('serviceWorker' in navigator && !window.__CX_HOT_CONTAINER__){
+    // v3 统一热更：版本检查与内容缓存由 CXHotUpdate 管理，旧 PWA 全量缓存流程停用
+    if('serviceWorker' in navigator){
         var _isNativeApp=!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
-        if(_isNativeApp){
-            // Capacitor WebView 不支持 SW，跳过注册
-            // APK 所有资源已内置，首次启动在后台静默填充 Cache API，不阻塞用户；
-            // 完成后写 cx_pwa_version，后续启动直接跳过。
-            // 关闭自动检查更新时跳过版本校验网络请求，但 APK 升级时仍需重新填充缓存
-            if('caches' in window){
-                var _capVer=null;try{_capVer=localStorage.getItem('cx_pwa_version');}catch(e){}
-                var _capApkVer=null;try{_capApkVer=localStorage.getItem('cx_apk_version');}catch(e){}
-                var _capAutoCheck;try{_capAutoCheck=localStorage.getItem('cx_auto_check_update')==='1';}catch(e){_capAutoCheck=false;}
-                // APK 升级时（apk_version 与 pwa_version 不匹配），无论自动更新开关都需要重新填充
-                // 兜底：pwa_version 为 null（旧版从未完成缓存填充）也按升级处理
-                var _capApkUpgraded=(_capApkVer&&_capVer&&_capApkVer!==_capVer)
-                    ||(_capApkVer&&!_capVer);
-                // 关闭自动更新且已有本地版本且 APK 未升级：跳过，不请求 version.json
-                if(!_capAutoCheck && _capVer && !_capApkUpgraded) {
-                    // 不做任何网络请求
-                } else {
-                // 开启自动更新、或首次安装、或 APK 升级：请求 version.json 检查版本
-                var _capVersionPromise=(window.CX&&window.CX.getVersionInfo)?window.CX.getVersionInfo():fetch('./version.json?t='+Date.now(),{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();});
-                _capVersionPromise
-                    .then(function(v){
-                        if(!v)return; // 离线或失败
-                        var _ver=v.version||v.apk_version||'';
-                        // 版本未变则跳过，避免每次启动都重复填充
-                        if(_capVer&&_capVer===_ver)return;
-                        // APK 版本变化：链式执行，先等训练列表加载，再精确清理待刷新的
-                        // 命名缓存（cx-YYYY-NN）与 cx-main 索引条目，随后重新填充。
-                        // 资源包写入 cx-main 的 /YYYY-NN/* 正文数据被保留，历史训练不丢失。
-                        waitForTrainings(15000).then(function(trainings){
-                            var toCache=trainings.filter(function(t){return!t.is_collection;}).slice(0,window.CX_MAX_LATEST_TRAININGS||trainings.length);
-                            var refreshKeys=toCache.map(function(t){return'cx-'+t.path;});
-                            if(!('caches' in window))return;
-                            return caches.keys().then(function(keys){
-                                var delNamed=Promise.all(keys.filter(function(k){return refreshKeys.indexOf(k)!==-1;}).map(function(k){return caches.delete(k);}));
-                                var delStale=caches.open('cx-main').then(function(cache){
-                                    return Promise.all([
-                                        cache.delete('./trainings.json'),
-                                        cache.delete(location.origin+'/trainings.json'),
-                                        cache.delete('./version.json'),
-                                        cache.delete(location.origin+'/version.json')
-                                    ]);
-                                }).catch(function(){});
-                                return Promise.all([delNamed,delStale]);
-                            });
-                        }).then(function(){
-                            return cacheAllTrainings(null,null);
-                        }).then(function(){
-                            if(_ver)try{localStorage.setItem('cx_pwa_version',_ver);}catch(e){}
-                        }).catch(function(){});
-                    })
-                    .catch(function(){/* 离线时跳过 */});
-                } // end else (auto check on or no local version)
-            }
-        } else {
-        navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(function(reg){
-            // 关闭自动检查更新时跳过主动 SW 更新检查，避免启动时网络请求
-            try { if(localStorage.getItem('cx_auto_check_update')==='1') reg.update().catch(function(){}); } catch(e){}
-            reg.addEventListener('updatefound',function(){
-                var nw=reg.installing;
-                if(nw)nw.addEventListener('statechange',function(){
-                    if(nw.state==='installed'&&navigator.serviceWorker.controller)nw.postMessage({type:'SKIP_WAITING'});
+        if(!_isNativeApp){
+            navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(function(reg){
+                // 主动检查 SW 更新受统一自动检查开关控制；关闭时跳过 reg.update()
+                try {
+                    if (window.CXHotUpdate && typeof window.CXHotUpdate.getAutoCheckSetting === 'function') {
+                        if (!window.CXHotUpdate.getAutoCheckSetting()) return;
+                    }
+                } catch(e) {}
+                reg.update().catch(function(){});
+                reg.addEventListener('updatefound',function(){
+                    var nw=reg.installing;
+                    if(nw)nw.addEventListener('statechange',function(){
+                        if(nw.state==='installed'&&navigator.serviceWorker.controller)nw.postMessage({type:'SKIP_WAITING'});
+                    });
                 });
+                return navigator.serviceWorker.ready;
+            }).catch(function(e){console.error('[SW]',e);});
+            var refreshing=false;
+            navigator.serviceWorker.addEventListener('controllerchange',function(){
+                if(refreshing)return;
+                var isNative=!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
+                if(isNative)return;
+                refreshing=true;window.location.reload();
             });
-            return navigator.serviceWorker.ready;
-        }).then(function(){checkPwaStartupCache();}).catch(function(e){console.error('[SW]',e);});
-        var refreshing=false;
-        navigator.serviceWorker.addEventListener('controllerchange',function(){
-            if(refreshing)return;
-            var isNative=!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
-            if(isNative)return;
-            refreshing=true;window.location.reload();
-        });
-        } // end else (non-native)
+        } else {
+            // v3：原生环境由 HotUpdatePlugin + CXHotUpdate 管理，不再填充 WebView Cache
+        }
     }
 
     // 主页 PWA/清理功能委托（供 theme-toggle.js 调用）
