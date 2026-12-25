@@ -47,6 +47,9 @@
   var BOOT_SETTLE_MS = positiveInt(CFG.bootSettleMs, 300);
   var BOOT_TIMEOUT_MS = positiveInt(CFG.bootTimeoutMs, 15000);
   var MAX_BOOT_ATTEMPTS = 2;
+  var CLEANUP_DELAY = positiveInt(CFG.cleanupDelayMs, 2500);
+  var CLEANUP_RETRY = positiveInt(CFG.cleanupRetryMs, 2000);
+  var CLEANUP_MAX_RETRY = positiveInt(CFG.cleanupMaxRetries, 60);
 
   var adapter = null;
   var activeTask = null;
@@ -1968,6 +1971,31 @@
     };
   }
 
+  // 启动清理：此时若更新任务正在进行（自动检查/下载/等待确认），不能立即清理，避免删掉正在下载或
+  // 提交的版本；但也不能直接放弃（旧版本缓存会一直残留到下次启动），改为稍后重试，重试有上限。
+  function scheduleStartupCleanup() {
+    var attempts = 0;
+    function run() {
+      try {
+        if (activeTask || currentOperation) {
+          if (attempts < CLEANUP_MAX_RETRY) {
+            attempts++;
+            setTimeout(run, CLEANUP_RETRY);
+          }
+          return;
+        }
+        var ap = getAdapter();
+        if (ap.cleanup) Promise.resolve(ap.cleanup()).catch(function () {});
+      } catch (e) {
+        if (attempts < CLEANUP_MAX_RETRY) {
+          attempts++;
+          setTimeout(run, CLEANUP_RETRY);
+        }
+      }
+    }
+    setTimeout(run, CLEANUP_DELAY);
+  }
+
   function onReady() {
     var started = false;
     function markReady() {
@@ -1979,14 +2007,7 @@
         clearBootWatch();
         if (ap.markBootOk) Promise.resolve(ap.markBootOk()).catch(function () {});
       } catch (e) {}
-      setTimeout(function () {
-        try {
-          // 更新流程进行中时不清理，避免删掉正在下载/提交的版本
-          if (activeTask || currentOperation) return;
-          var ap2 = getAdapter();
-          if (ap2.cleanup) Promise.resolve(ap2.cleanup()).catch(function () {});
-        } catch (e) {}
-      }, 2500);
+      scheduleStartupCleanup();
     }
     if (typeof document !== 'undefined' && document.readyState === 'loading' && typeof document.addEventListener === 'function') {
       document.addEventListener('DOMContentLoaded', markReady, { once: true });
@@ -2088,7 +2109,8 @@
       getDialogHost: getDialogHost,
       checkForUpdates: checkForUpdates,
       cancel: cancel,
-      init: init
+      init: init,
+      scheduleStartupCleanup: scheduleStartupCleanup
     }
   };
 
