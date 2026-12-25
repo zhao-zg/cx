@@ -74,6 +74,7 @@ class HTMLGenerator:
                 'font-control.js',
                 'search.js',
                 'auto-progress.js',
+                'home-year-groups.js',
             ]
 
             # 复制到根输出目录的 js/（训练目录的上级）

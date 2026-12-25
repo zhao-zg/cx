@@ -1574,8 +1574,8 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
 .content .toc-item:hover,.content .toc-item:active{background:transparent;color:var(--text)}
 .content .toc-item:hover .toc-title,.content .toc-item:active .toc-title{color:var(--brand)}
 .content .toc-item:hover .toc-arrow,.content .toc-item:active .toc-arrow{color:var(--brand)}
-.content .toc-num{flex:none;min-width:44px;color:var(--brand);font-size:14px;line-height:1.2;font-weight:600;letter-spacing:.08em;white-space:nowrap}
-.content .toc-title{flex:1;min-width:0;color:var(--text);font-size:17px;line-height:1.6;font-weight:500}
+.content .toc-num{flex:none;min-width:44px;color:var(--brand);font-size:.82em;line-height:1.2;font-weight:600;letter-spacing:.08em;white-space:nowrap}
+.content .toc-title{flex:1;min-width:0;color:var(--text);font-size:1em;line-height:1.6;font-weight:500}
 .content .toc-title .cx-icon,.content .toc-item .toc-arrow{flex:none}
 .content .toc-item .toc-arrow{margin-left:auto;color:var(--text-muted);display:inline-flex;align-items:center}
 .content .toc-item .toc-arrow .cx-icon{width:16px;height:16px}
@@ -1631,8 +1631,6 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
     .content .section-level6,.content .outline-item.level-6{margin-left:90px;padding-left:1.5em;text-indent:-1.5em}
     .content .content-text{font-size:1em}
     .content .toc-item{min-height:58px;padding:12px 0}
-    .content .toc-num{font-size:15px}
-    .content .toc-title{font-size:18px}
     .content .motto-paragraph{font-size:1.15em;line-height:2.4}
     .container > .footer{padding:20px 22px 26px;font-size:12px}
     .content .bottom-control-bar .loop-btn{width:34px;height:34px;min-width:34px;min-height:34px}

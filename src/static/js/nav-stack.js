@@ -165,6 +165,11 @@
     var _ttsEl = null;     // 浮动朗读栏 DOM 元素（克隆）
     var _timer = null;     // 5 秒自动隐藏定时器
     var HIDE_DELAY = 7000;
+    // 供 renderer.js 回到顶部按钮复用同一空闲收起时长，避免两处常量各自维护
+    try {
+        window.CX = window.CX || {};
+        window.CX.FLOAT_BARS_HIDE_DELAY = HIDE_DELAY;
+    } catch (e) {}
     function resetTimer() {
         clearTimeout(_timer);
         _timer = setTimeout(hide, HIDE_DELAY);
@@ -445,6 +450,8 @@
         if (!syncContent()) return;
         var el = ensureEl();
         el.classList.add('show');
+        // 浮动栏（上导航 + 下朗读条）显示期间隐藏回到顶部按钮，避免两块浮层同时压在正文上
+        document.documentElement.classList.add('cx-float-bars-visible');
         resetTimer();
         // 交互（滚动 tab 行）时重置自动隐藏计时
         var pn = el.querySelector('.page-navigation');
@@ -465,6 +472,7 @@
     /* 隐藏浮动栏 */
     function hide() {
         clearTimeout(_timer);
+        document.documentElement.classList.remove('cx-float-bars-visible');
         if (_el) _el.classList.remove('show');
         if (_ttsEl) _ttsEl.classList.remove('show');
         if (_ttsSyncCleanup) { _ttsSyncCleanup(); _ttsSyncCleanup = null; }

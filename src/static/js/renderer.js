@@ -118,11 +118,20 @@
   var _scrollPageKey = null;  // 当前页面的 per-page 滚动键（cx 分页器视图除外均有）
 
   // ── 回到顶部悬浮按钮（仅正文阅读页启用）───────────────────────────────
-  var _backTopActive = false;   // 当前是否处于正文阅读页
-  var _backTopShown = false;    // 当前是否已显示按钮
-  var _backTopEl = null;        // 缓存 #backToTop 元素
-  var _backTopRaf = null;       // 滚动节流的 rAF 句柄
-  var _backTopTick = false;     // 是否已绑定常驻事件
+  // 与浮动导航栏/朗读栏共用时机规则：
+  //   • 门槛：页内 .page-navigation tab 栏滚出视口（即浮动栏可唤出的条件）
+  //   • 仅上滑时出现、下滑立即收起：阅读与截图时按钮不遮挡正文
+  //   • 停手 7 秒后自动收起（与 nav-stack.js 的 HIDE_DELAY 一致）
+  //   • 浮动栏显示期间由 CSS 隐藏（html.cx-float-bars-visible #backToTop）
+  var _backTopActive = false;    // 当前是否处于正文阅读页
+  var _backTopShown = false;     // 当前是否已显示按钮
+  var _backTopEl = null;         // 缓存 #backToTop 元素
+  var _backTopRaf = null;        // 滚动节流的 rAF 句柄
+  var _backTopTick = false;      // 是否已绑定常驻事件
+  var _backTopLastY = 0;         // 上一次滚动位置，用于判断滚动方向
+  var _backTopDirAccum = 0;      // 同向累计位移：过滤微小抖动，极慢拖动也能累计触发方向判定
+  var _backTopIdleTimer = null;  // 停手后自动收起的定时器
+  var _backTopReturning = false; // 点击回顶的平滑滚动中，忽略上滑判定
 
   function _getBackTopEl() {
     if (_backTopEl) return _backTopEl;
@@ -137,30 +146,78 @@
     else if (!v && _backTopShown) { el.classList.remove('visible'); _backTopShown = false; }
   }
 
-  // 根据当前滚动位置决定按钮显示/隐藏（滚动 > 约 1 屏才显示）
-  function _backTopSync() {
-    var y = (win.scrollY || 0);
-    if (_backTopActive && y > 400) _backTopSetVisible(true);
-    else _backTopSetVisible(false);
+  function _backTopClearIdle() {
+    if (_backTopIdleTimer) { clearTimeout(_backTopIdleTimer); _backTopIdleTimer = null; }
+  }
+
+  function _backTopScheduleIdle() {
+    _backTopClearIdle();
+    // 与 nav-stack.js 浮动栏共用同一空闲收起时长（由 nav-stack.js 写入；7000 为加载顺序兜底）
+    var delay = (win.CX && win.CX.FLOAT_BARS_HIDE_DELAY) || 7000;
+    _backTopIdleTimer = setTimeout(function() {
+      _backTopIdleTimer = null;
+      _backTopSetVisible(false);
+    }, delay);
+  }
+
+  // 页内 tab 栏是否已滚出视口（与 nav-stack.js isPageNavVisible 同一判据）
+  function _backTopPastNav() {
+    var nav = document.querySelector('.page-navigation');
+    if (nav) return nav.getBoundingClientRect().bottom <= 0;
+    return (win.scrollY || 0) > 400;
   }
 
   function _backTopOnScroll() {
     if (_backTopRaf) return;
     _backTopRaf = win.requestAnimationFrame(function() {
       _backTopRaf = null;
-      _backTopSync();
+      if (!_backTopActive) return;
+      var y = win.scrollY || 0;
+      var dy = y - _backTopLastY;
+      _backTopLastY = y;
+      if (!_backTopPastNav()) {
+        _backTopReturning = false;
+        _backTopDirAccum = 0;
+        _backTopClearIdle();
+        _backTopSetVisible(false);
+        return;
+      }
+      if (_backTopReturning) {  // 点击回顶的平滑滚动途中不重新弹出
+        _backTopDirAccum = 0;
+        _backTopSetVisible(false);
+        return;
+      }
+      // 同向累计（中途反向则从 0 重新计），累计超过 2px 才认定方向：
+      // 既过滤 ±1px 的滚动锚定抖动，也保证每帧只移动 1px 的极慢拖动最终能触发
+      if (dy > 0) _backTopDirAccum = _backTopDirAccum > 0 ? _backTopDirAccum + dy : dy;
+      else if (dy < 0) _backTopDirAccum = _backTopDirAccum < 0 ? _backTopDirAccum + dy : dy;
+      if (_backTopDirAccum > 2) {       // 下滑阅读：立即收起，避免遮挡正文与截图
+        _backTopClearIdle();
+        _backTopSetVisible(false);
+      } else if (_backTopDirAccum < -2) { // 上滑：出现，停手后自动收起
+        _backTopSetVisible(true);
+        _backTopScheduleIdle();
+      } else if (_backTopShown) {
+        _backTopScheduleIdle();         // 细微抖动期间顺延自动收起
+      }
     });
   }
 
   function _backTopOnClick(e) {
     if (e && e.preventDefault) e.preventDefault();
     if (e && e.stopPropagation) e.stopPropagation();
+    _backTopClearIdle();
+    _backTopSetVisible(false);
+    _backTopReturning = true;
+    setTimeout(function() { _backTopReturning = false; }, 1500);
     try { win.scrollTo({ top: 0, behavior: 'smooth' }); }
     catch (err) { win.scrollTo(0, 0); }
   }
 
   function backTopEnable() {
     _backTopActive = true;
+    _backTopLastY = win.scrollY || 0;
+    _backTopDirAccum = 0;
     var el = _getBackTopEl();
     if (!el) return;
     if (!_backTopTick) {
@@ -168,12 +225,17 @@
       win.addEventListener('scroll', _backTopOnScroll, { passive: true });
       el.addEventListener('click', _backTopOnClick);
     }
-    // 进入正文时同步一次（可能从带滚动位置返回）
-    _backTopSync();
+    // 进入正文先收起（含恢复滚动位置场景）；用户上滑后再出现
+    _backTopReturning = false;
+    _backTopClearIdle();
+    _backTopSetVisible(false);
   }
   function backTopDisable() {
     _backTopActive = false;
-    _backTopSync(); // 立即隐藏
+    _backTopReturning = false;
+    _backTopDirAccum = 0;
+    _backTopClearIdle();
+    _backTopSetVisible(false); // 立即隐藏
   }
 
   function loadTraining(batchPath) {

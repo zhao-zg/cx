@@ -15,6 +15,7 @@
 | `resource-pack.js` | 资源包管理对话框 |
 | `renderer.js` | 各页面类型渲染逻辑 |
 | `auto-progress.js` | 自动进度：设置本周训练/篇目、按周推进、首页本周卡片 |
+| `home-year-groups.js` | 首页年份分组：按年份分组、默认展开最近两年、折叠/展开状态记忆（`localStorage: cx_home_year_toggles`） |
 | `outline.js` | 大纲折叠/展开交互 |
 | `search.js` | 全文搜索 |
 | `highlight.js` | 搜索词高亮 |
@@ -47,3 +48,5 @@ if (btn) btn.addEventListener('click', dlg.close);
 ## NOTES
 - `vendor/` 目录存放第三方库（jszip 等），不修改
 - `dev-console.js` 仅开发用，生产部署时应排除或保持无副作用
+
+> AI生成
