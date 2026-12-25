@@ -1,0 +1,563 @@
+{
+  "schema": 1,
+  "app": "cx",
+  "version": "1.6.16",
+  "files": [
+    {
+      "path": "2026-02/images/hymn_1_晨兴.png",
+      "sha256": "7838ca9813d5437c3cebb3bbbf0d87a699c3edd7baad6071d66d2abeb74cc8a1",
+      "size": 15012
+    },
+    {
+      "path": "2026-02/images/hymn_2_晨兴.png",
+      "sha256": "644347e6c1766926a9207ebeb69a56981e52fdd35cc203d56ee048c1bf3b1098",
+      "size": 27248
+    },
+    {
+      "path": "2026-02/images/hymn_3_晨兴.png",
+      "sha256": "a7957a833fa6ca03a84bb2f41daba3f19eb21205d888fd1944e8d65bd481b598",
+      "size": 26753
+    },
+    {
+      "path": "2026-02/images/hymn_4_晨兴.png",
+      "sha256": "1a9ee5b2f4cf65c8391cd96dad9fb9d70fceadf049f8efd50c179b06bd45a15d",
+      "size": 29241
+    },
+    {
+      "path": "2026-02/images/hymn_5_晨兴.png",
+      "sha256": "42e119dfa2f21a86b8f030ee7bb0b6cd48cf12a8a5bd4a939589c395b8cdd903",
+      "size": 24545
+    },
+    {
+      "path": "2026-02/images/hymn_6_晨兴.png",
+      "sha256": "8ee5abc295e9db4bb8df4370a9d910b1853cb29957b6cd317ff4fbe13f623da1",
+      "size": 27663
+    },
+    {
+      "path": "2026-02/images/hymn_7_晨兴.png",
+      "sha256": "3b8d91ae7a2b4f939cad480ef689daa33bd48d8c8b66b28f90971ad4a3e85d25",
+      "size": 19570
+    },
+    {
+      "path": "2026-02/images/hymn_8_晨兴.png",
+      "sha256": "0e876fad2f6897c3307b955a9a27fcfed7300406f673937b44874630d3b96ff5",
+      "size": 20206
+    },
+    {
+      "path": "2026-02/js/scriptures-data.json",
+      "sha256": "a99d7f95c6bc446c96b20a12b54c061ab41140de2d3095b23df08989a748336f",
+      "size": 1889
+    },
+    {
+      "path": "2026-02/training-enchs.json",
+      "sha256": "b899d2e1c5ce154958fdedfd6d8a96f39fa3fca195ce01444f971b5a81a0f096",
+      "size": 1399204
+    },
+    {
+      "path": "2026-02/training.json",
+      "sha256": "9a68bdfc6255f3ae6eff19b09bd5964d0dab1eeec993dff47941377ae0402de7",
+      "size": 1043829
+    },
+    {
+      "path": "2026-03/images/hymn_1_晨兴2.png",
+      "sha256": "0cf0d149efb32ee872723e181d428f8aa06b9d0a5fac2df35d62069a408f2628",
+      "size": 19556
+    },
+    {
+      "path": "2026-03/images/hymn_2_晨兴2.png",
+      "sha256": "bbe5beadee1b2bee7e45931b530f850203e545ff2e769db9eedd7a4aa2f7c283",
+      "size": 24908
+    },
+    {
+      "path": "2026-03/images/hymn_3_晨兴2.png",
+      "sha256": "814f51723559caa36cbfd3102a51120d0e2d25638bac66294566917a0e22b6e6",
+      "size": 24061
+    },
+    {
+      "path": "2026-03/images/hymn_4_晨兴2.png",
+      "sha256": "d37bdb8d9d068f4d0697fa2cde49d14a6f84a97863b61d890a1aa057b09d8e54",
+      "size": 29751
+    },
+    {
+      "path": "2026-03/images/hymn_5_晨兴2.png",
+      "sha256": "313691633755b191bab5a4ee6aa4f15f5e0226cf8348f50b087bf4e024aa1c2f",
+      "size": 17037
+    },
+    {
+      "path": "2026-03/images/hymn_6_晨兴2.png",
+      "sha256": "93577d7a867c8767f07c1830744b7b0f512d7da4d89b4b05149e960e5a78bca2",
+      "size": 19290
+    },
+    {
+      "path": "2026-03/js/scriptures-data.json",
+      "sha256": "bebeace7db87b82c411e7e38e3b45b8ca76cebd58c4e775f5973b2ef7a19baae",
+      "size": 2741
+    },
+    {
+      "path": "2026-03/training-enchs.json",
+      "sha256": "51ccc6b7b143c1dfe822c30c7ebb2398eeddaad61be9abb0757e173fd628e663",
+      "size": 968867
+    },
+    {
+      "path": "2026-03/training.json",
+      "sha256": "46fc42ca71594f929298cd8b9633a87b86001eae36b0ee2a282a509893b0369d",
+      "size": 708553
+    },
+    {
+      "path": "2026-04/images/hymn_10_晨兴2.png",
+      "sha256": "7bfd3e6147528d4657f51119c256a249e867a8102c585ecd5ad1bd4683a7e58b",
+      "size": 23379
+    },
+    {
+      "path": "2026-04/images/hymn_11_晨兴2.png",
+      "sha256": "a265354669b3276a142f5fe6a872b0ba82b819fc836b46bbae55b0b9b5878e60",
+      "size": 18156
+    },
+    {
+      "path": "2026-04/images/hymn_12_晨兴2.png",
+      "sha256": "f5d1a423be933d6d35066301f773b75ddf3ef1396e340efa5c159f96e8b208f7",
+      "size": 21406
+    },
+    {
+      "path": "2026-04/images/hymn_1_晨兴.png",
+      "sha256": "c2cdd7c55e621f7e8d9ec3ec66fd0268734d3f5552252794df50798580984105",
+      "size": 23958
+    },
+    {
+      "path": "2026-04/images/hymn_2_晨兴.png",
+      "sha256": "8ee5abc295e9db4bb8df4370a9d910b1853cb29957b6cd317ff4fbe13f623da1",
+      "size": 27663
+    },
+    {
+      "path": "2026-04/images/hymn_3_晨兴.png",
+      "sha256": "49ebadf0484ecd011c1828f26f741b9d5bf23236ec0945a60f1148fa50a2f6ae",
+      "size": 20374
+    },
+    {
+      "path": "2026-04/images/hymn_4_晨兴.png",
+      "sha256": "6a4f939c810a2292934d9eb6e13711da47bbc46cd03aaa22fbe5ba5ea4d17cec",
+      "size": 21541
+    },
+    {
+      "path": "2026-04/images/hymn_5_晨兴.png",
+      "sha256": "c725c7bfe90fea0234a918ede73361e4cb5c054b9763269ebb042e7b035f5550",
+      "size": 19309
+    },
+    {
+      "path": "2026-04/images/hymn_6_晨兴.png",
+      "sha256": "5236ccdceb418580a0ce248ed55291c40e57fb9f832018115ecea1dd2bc5fad5",
+      "size": 20131
+    },
+    {
+      "path": "2026-04/images/hymn_7_晨兴2.png",
+      "sha256": "43b0d54e7355b059adaa7f46401a0f0c1d9604b910643591aeae3b56567680bc",
+      "size": 17348
+    },
+    {
+      "path": "2026-04/images/hymn_8_晨兴2.png",
+      "sha256": "79949ffade4dc64c301a580f9472e7a84b77e721cd6e938e7d61d8a0be038559",
+      "size": 27524
+    },
+    {
+      "path": "2026-04/images/hymn_9_晨兴2.png",
+      "sha256": "141c9a2165df8a2e6acb4f4a6bdb5382cd34e3cf703a3c2c1169f306f763c3a5",
+      "size": 28405
+    },
+    {
+      "path": "2026-04/images/标语诗歌.png",
+      "sha256": "923823ad23d99e0ab2cff2b790bd3cb607772a713dd3458e0af33e18444e417d",
+      "size": 316227
+    },
+    {
+      "path": "2026-04/images/标语诗歌2.png",
+      "sha256": "31511be4ac8953247d9f9315c192648c166c8a4b12b7f884936af8c07d5a87f1",
+      "size": 291022
+    },
+    {
+      "path": "2026-04/js/scriptures-data.json",
+      "sha256": "df887c1d91ad49bd92e5a10fa10bb415d0d08e360a9aced65d2678547b219d8c",
+      "size": 4575
+    },
+    {
+      "path": "2026-04/training-enchs.json",
+      "sha256": "75bdda39fadadb1e25c06eb38d0b000f661040ea1434e4e4dbda1a8161c6ce23",
+      "size": 1739346
+    },
+    {
+      "path": "2026-04/training.json",
+      "sha256": "79c644f7329f15500cd911026a61a17c26118895a865ee223a91812c5597a946",
+      "size": 1206159
+    },
+    {
+      "path": "2026-05/images/hymn_1_晨兴2.png",
+      "sha256": "5a87dd480edb93256e594a3adc9bd4f097fd4cd18d9adb33790504f90a7a0b78",
+      "size": 47419
+    },
+    {
+      "path": "2026-05/images/hymn_2_晨兴2.png",
+      "sha256": "1692d6186e6b3c6f6bf46e9feb6ed2eaf3a1d134f7f7197cb7482d7f096b94ff",
+      "size": 42438
+    },
+    {
+      "path": "2026-05/images/hymn_3_晨兴2.png",
+      "sha256": "3d322832aa6e94afba45bfd82a6e4b63f900b53d2077883a94ef4f5f95c12e68",
+      "size": 40299
+    },
+    {
+      "path": "2026-05/images/hymn_4_晨兴2.png",
+      "sha256": "33cdc9161ccbd02df151526bd29f7555b41619d5a50764bd60b379f71458cf1d",
+      "size": 41852
+    },
+    {
+      "path": "2026-05/images/hymn_5_晨兴2.png",
+      "sha256": "7aa5210ae32b92089ba778510ce5eb277d532d64dd5de44d0b4b5c128fb70531",
+      "size": 41164
+    },
+    {
+      "path": "2026-05/images/hymn_6_晨兴2.png",
+      "sha256": "bf7b06af2cd82c46d32e1134256573c828e23481e4b426f8608f857ffaa55bf3",
+      "size": 47085
+    },
+    {
+      "path": "2026-05/images/hymn_7_晨兴2.png",
+      "sha256": "69db28b2c0fcc6801315206ae39854256c98a5e2c5fcd6835f680567329e5aa1",
+      "size": 49436
+    },
+    {
+      "path": "2026-05/images/hymn_8_晨兴2.png",
+      "sha256": "d7898c5da71c04a787c469672f8e1e75bb413f783139fbf0d99582f2ed8c6163",
+      "size": 47369
+    },
+    {
+      "path": "2026-05/images/hymn_9_晨兴2.png",
+      "sha256": "cfe8dfb7663e4e7f856111c76c4177ba74c5c166e16df73df2fb2a0f61efc588",
+      "size": 50525
+    },
+    {
+      "path": "2026-05/js/scriptures-data.json",
+      "sha256": "9e62f5065a7fbbaec420cb12ff92186139fddb6ae974abd6f329326152eaa23d",
+      "size": 2295
+    },
+    {
+      "path": "2026-05/training-enchs.json",
+      "sha256": "b0d0d07e778f51883b72ff5fa694db4627b6ab06b0aba3d85667e382cb031b7a",
+      "size": 1534666
+    },
+    {
+      "path": "2026-05/training.json",
+      "sha256": "e0fd6a7785dc88ed4d0f8756922450239ae6fc2618b042583511103fb6dbbb61",
+      "size": 1165281
+    },
+    {
+      "path": "2026-06/images/hymn_1_晨兴.png",
+      "sha256": "52555febe371aa20d1080fbe14c4fbf9397f2f23ef718d23b87ced6315c23cfc",
+      "size": 29492
+    },
+    {
+      "path": "2026-06/images/hymn_2_晨兴.png",
+      "sha256": "63404b14ceb4fe1ecad581e6300fd85cffe86f28c51fe28ba72107f3a1c53654",
+      "size": 23291
+    },
+    {
+      "path": "2026-06/images/hymn_3_晨兴.png",
+      "sha256": "5bdf8f12a4a964ecba69e894a30f8375ee67439cc7a3c87f54bff1c7d4cd399d",
+      "size": 25025
+    },
+    {
+      "path": "2026-06/images/hymn_4_晨兴.png",
+      "sha256": "aba8e90992847ea141e9e3e9f6406f2766279d690e36725eca5917f6e3344b7c",
+      "size": 20201
+    },
+    {
+      "path": "2026-06/images/hymn_5_晨兴.png",
+      "sha256": "c4be0709350ff8bf035ed2f3ce4a7c310e50e4542409de17dbd36cdd1c9b32bf",
+      "size": 23484
+    },
+    {
+      "path": "2026-06/images/hymn_6_晨兴.png",
+      "sha256": "c19a07710bc87dd1a894209f1c20dba2062edba6afd6f6ff8b535678a6489965",
+      "size": 21150
+    },
+    {
+      "path": "2026-06/images/hymn_6_晨兴_2.png",
+      "sha256": "f71742fdfb36db53a5bca56b49539f06b60cb4add6073a2fc8eacbc680bda2b1",
+      "size": 19546
+    },
+    {
+      "path": "2026-06/training.json",
+      "sha256": "246dfa06eb38e2510458a6aaa3d1931065d93a313518151866441ff459087dd0",
+      "size": 611399
+    },
+    {
+      "path": "changelog.json",
+      "sha256": "334b04928438ca4be7d623d343e41ce2ac21928789263e50bbccc74735c2e131",
+      "size": 15830
+    },
+    {
+      "path": "css/style.css",
+      "sha256": "7c6e5c20b0af16068a264345f53fbab04e7effda5cba52d1f46daa44a195bdf1",
+      "size": 128992
+    },
+    {
+      "path": "data/bible-books-en.json",
+      "sha256": "a276a123bafe8b1d82430c46098b9f5767d54011e4de327226bfff2e3060b2e1",
+      "size": 911
+    },
+    {
+      "path": "data/bible-notes.json",
+      "sha256": "67ef7bfa20ac42e133cbccf6b70339f4d3ab0261ab063355911b65d68b5bbbb5",
+      "size": 3595076
+    },
+    {
+      "path": "data/bible-refs.json",
+      "sha256": "2dd8261dc6c8f18a407684e236f13c4c8129b434b67afb011b89c322b6dc185e",
+      "size": 3043910
+    },
+    {
+      "path": "data/bible-text-en.json",
+      "sha256": "471b981a166471fadfa13331bc7abb9318ec7fde349e0d50c2e2dca2f6df1fc0",
+      "size": 4524753
+    },
+    {
+      "path": "data/bible-text.json",
+      "sha256": "c0369a00022a7e8f02b925cad7429650949bb17efe3a20459cfa5031a1748c3d",
+      "size": 3819800
+    },
+    {
+      "path": "data/bible-xrefs.json",
+      "sha256": "fed4727b0cb83f1bce46716bb67ef263af06230f9bef71a88787c59846ef640d",
+      "size": 884706
+    },
+    {
+      "path": "icons/icon-120.png",
+      "sha256": "02e6c5bea0ddcf39c0fccf6d4e1aeae2af0b8b0934ea653867ec997aca1a221d",
+      "size": 17241
+    },
+    {
+      "path": "icons/icon-152.png",
+      "sha256": "ad39fc035685bdb14f0effc1bef38d2127634d7a22c5d30cac2767b41a1c248e",
+      "size": 26203
+    },
+    {
+      "path": "icons/icon-16.png",
+      "sha256": "d66212a17732bbbbea694b3a51bcdf27dcc76fa2567b33807af7dfe5eebeb87b",
+      "size": 659
+    },
+    {
+      "path": "icons/icon-167.png",
+      "sha256": "75b78ce34257609031e3b3a4b09fe6244ef6b8258f6638f8fb1fe3b43b7753f7",
+      "size": 31250
+    },
+    {
+      "path": "icons/icon-180.png",
+      "sha256": "f4ff845ef761d155625d8ea36d259c644ad70b3fd2bfad1b85307b5c22427c42",
+      "size": 36080
+    },
+    {
+      "path": "icons/icon-192.png",
+      "sha256": "a6005cc663ed6c491cd56630fd8a54c2ffc4b3b218738c1b5be81a00b147bee2",
+      "size": 40983
+    },
+    {
+      "path": "icons/icon-32.png",
+      "sha256": "d051f42aae7f28a9800fc2d6c2f2fba40b8cee175cc8ba88457c89809c359d6d",
+      "size": 1984
+    },
+    {
+      "path": "icons/icon-512.png",
+      "sha256": "43c7c2d13940325c40fb8744383652f9f0f027da9f6008d622b171c39c43b18f",
+      "size": 321617
+    },
+    {
+      "path": "index.html",
+      "sha256": "97f1839c8777b117ef6abaa2d13246108b5d8955fc50d5d2ef34afb5d013db08",
+      "size": 77929
+    },
+    {
+      "path": "js/app-update.js",
+      "sha256": "8fb0b3c4bd2aba8adda1b921324970ea388f763af64f2855136762cf6bd75ab2",
+      "size": 155454
+    },
+    {
+      "path": "js/auto-progress.js",
+      "sha256": "dd265750f81e2b7cfd9ceb198fda76c5e05433e7cbaf86a0ab9d949f1f12d433",
+      "size": 28489
+    },
+    {
+      "path": "js/bible-dict.js",
+      "sha256": "086207bd3459ca587a53346409e3a615c171ea28571c374ef431dd48417870bb",
+      "size": 1814
+    },
+    {
+      "path": "js/bilingual.js",
+      "sha256": "ae437f7b7d999b7a4bdd60995aa8e039bc67d14e2db8bf455756607e4056edb1",
+      "size": 21066
+    },
+    {
+      "path": "js/bookmark.js",
+      "sha256": "c87d6c88abb15561d7df3fd9095361c0b5e03c8f6ee5b5aa82908a4b83bc9af5",
+      "size": 34537
+    },
+    {
+      "path": "js/dev-console.js",
+      "sha256": "d5dd1dc48d98adb29450d2d06cbbba8af6e4250b58349da333da3fabaef80780",
+      "size": 8532
+    },
+    {
+      "path": "js/epub-importer.js",
+      "sha256": "525c39da16f1cd9a9022e9534cabf59db788b8b251e84cfa0c9a407291e1faf2",
+      "size": 67099
+    },
+    {
+      "path": "js/font-control.js",
+      "sha256": "df076c6fc8dbcbd04d70fcd3d5096e8786bb873e952d3c4770c363bf1f9d29f0",
+      "size": 1156
+    },
+    {
+      "path": "js/highlight.js",
+      "sha256": "f86633f99d66effde83ee7a5e933471f43f8268b36b49264182260d3083d9be7",
+      "size": 77241
+    },
+    {
+      "path": "js/home-year-groups.js",
+      "sha256": "67648f84d4655a382fd576d3140c3ef26ec82931e98316ff2f93565f84a43e91",
+      "size": 6180
+    },
+    {
+      "path": "js/icons.js",
+      "sha256": "759edd11aec280a665fa22b6b9b78fe5b866b735b3b2d23ff10612d39d482f98",
+      "size": 9322
+    },
+    {
+      "path": "js/image-utils.js",
+      "sha256": "f6d28d57c93bc409189557ac7cbb16b94f9794a9fed2449fc3770ec0e229944d",
+      "size": 19261
+    },
+    {
+      "path": "js/nav-stack.js",
+      "sha256": "cde8db0f1ddefc281e15497cc023a212206e9902427e2c30b38a2b4a9e973c7b",
+      "size": 28153
+    },
+    {
+      "path": "js/outline.js",
+      "sha256": "29ba163a72d18c0374ba412f34e0327993e61af5c389627e4c7ebffa478f360b",
+      "size": 1263
+    },
+    {
+      "path": "js/race-fastest.js",
+      "sha256": "17775b10705a99495319dd843537a02c22654a790a55c840c20362a1709b8581",
+      "size": 4783
+    },
+    {
+      "path": "js/ref-detector.js",
+      "sha256": "52cbc90a94853f639036307f6c6782ce3db92be59845442748e6e8f71e7f2b29",
+      "size": 63288
+    },
+    {
+      "path": "js/remote-config.js",
+      "sha256": "d5d52e590f7cab24ed312691b7d388694cb6c3f5cc68ddf591dd1e07b2926d5f",
+      "size": 64016
+    },
+    {
+      "path": "js/renderer.js",
+      "sha256": "cf582f1b0455920dfdb7d9f241ead6b22905f8b121d3c981fb68bcf43903fafb",
+      "size": 101007
+    },
+    {
+      "path": "js/resource-pack.js",
+      "sha256": "28491e04ab427af17b6cf4f89a6ff8cfbaecb836a499d77a39f9e5de56b028fb",
+      "size": 57515
+    },
+    {
+      "path": "js/router.js",
+      "sha256": "d4df75b5c08dfd10594660b046dba30bf750dafccb0811325047b6f952d38827",
+      "size": 5705
+    },
+    {
+      "path": "js/scripture-popup.js",
+      "sha256": "5549107d01dd603ec49312b77dd61a538da68d34a2282b688a38e0e349f133da",
+      "size": 69682
+    },
+    {
+      "path": "js/search.js",
+      "sha256": "e922261db0c253e9e1cf4a616f46dd644590cea70326809fe11ac0262533f87a",
+      "size": 56724
+    },
+    {
+      "path": "js/shared/hot-update.js",
+      "sha256": "9620fe1a1c5de64255517306916a3498eb2152fdec80335fe87e8a3a8b8a2865",
+      "size": 95622
+    },
+    {
+      "path": "js/speech.js",
+      "sha256": "5dc550415664eda05a4f2c10833e5477009d478fddd90c8481d156e73e365619",
+      "size": 132964
+    },
+    {
+      "path": "js/sponsor-core.js",
+      "sha256": "d944cd10aee075b74a9a2bde70cb8ba3a3a0f573e5275842f33629f3b721f5e9",
+      "size": 15528
+    },
+    {
+      "path": "js/sponsor-schedule.js",
+      "sha256": "181ba9bdf14fbc90309085d242e96a61f5c1de0b0ae21be7b7dd927b4a918b69",
+      "size": 3050
+    },
+    {
+      "path": "js/theme-toggle.js",
+      "sha256": "7fa0aa1c2ab9456f3cd873d23e6e0f50279ae460fca6421643a33f5968a8b2fb",
+      "size": 279528
+    },
+    {
+      "path": "js/toc-redirect.js",
+      "sha256": "043f1dbf6f44b4fc1aa742df364b028511ebe37802913e09aed033760c10be31",
+      "size": 731
+    },
+    {
+      "path": "js/training-enricher.js",
+      "sha256": "7924e247d62ad41537f39cf6d07acda1cf5c0568f0a1abab85d435e898ac4c20",
+      "size": 3313
+    },
+    {
+      "path": "js/txt-importer.js",
+      "sha256": "a9ade74f4acdd8bde66699df66704a00432f100cd545a2c0d7b70836955e74a4",
+      "size": 78491
+    },
+    {
+      "path": "js/usage-stats-core.js",
+      "sha256": "c902aab3643e47b6df7d25c576f3dbc9139b858dbc30cf7a0c750e49862ac6bb",
+      "size": 62201
+    },
+    {
+      "path": "manifest.json",
+      "sha256": "6b74bfe0e3ebc0a82ca72681bf36fb8ccdd438393d5436c912a0e1503c6f42d5",
+      "size": 534
+    },
+    {
+      "path": "resource-packs.json",
+      "sha256": "14a211992d5380600ca340bfa1dcffc6bfd2492ee10f2d0622d142571703789a",
+      "size": 20097
+    },
+    {
+      "path": "sw.js",
+      "sha256": "5750280c3d2ed0f61afe674db2cd7c83e87677ee5ad625445663a01a7eb937d4",
+      "size": 8612
+    },
+    {
+      "path": "trainings.json",
+      "sha256": "5f819e35a88054220d3b5347b296ed813055716287a650cc829b50648fd862c5",
+      "size": 79714
+    },
+    {
+      "path": "vendor/jszip.min.js",
+      "sha256": "ac1a71f5ee59dbca0a250b66da215186cdbee8e2fbf08fb2bd069bfe0048b3d1",
+      "size": 97585
+    },
+    {
+      "path": "vendor/localforage.min.js",
+      "sha256": "cc168d95fb927d46b1043726cfe13998e08902ff63f24330e2bb2290109ed145",
+      "size": 29703
+    }
+  ],
+  "totalSize": 30517748
+}

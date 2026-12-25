@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "app": "cx",
+  "version": "1.6.16",
+  "baseLine": "1.6",
+  "minBase": "1.6",
+  "builtAt": "2026-12-25T22:52:53Z",
+  "manifest": {
+    "file": "hot/manifest.json",
+    "sha256": "64c39212b8189b8d54ddece43a21a942e4096b70632bfe0431ba73a219a11e7e",
+    "size": 17798
+  }
+}
