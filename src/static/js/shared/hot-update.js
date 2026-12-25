@@ -1684,6 +1684,8 @@
         try { statusEl.textContent = text; } catch (e) {}
       }
     }
+    // 手动检查先给出“检查中…”反馈：即使需要等待正在进行的自动检查，界面也不会看起来没反应
+    if (manual) setStatus('检查中…');
 
     if (activeTask) {
       if (manual && !activeTaskIsManual) {
@@ -1694,6 +1696,11 @@
         try { prevResult = await activeTask; } catch (e) { prevResult = null; }
         if (prevResult && (prevResult.status === 'available' || prevResult.status === 'base' ||
             prevResult.status === 'updated' || prevResult.status === 'restarting' || prevResult.status === 'cancelled')) {
+          // 不能停在上面为手动点击设置的“检查中…”，按自动任务的结果补上最终状态
+          if (prevResult.status === 'available') setStatus(prevResult.remoteVersion ? ('发现新版本 v' + prevResult.remoteVersion) : '发现新版本');
+          else if (prevResult.status === 'base') setStatus(isNativePlatform() ? '需要更新安装包' : '需要更新应用');
+          else if (prevResult.status === 'updated' || prevResult.status === 'restarting') setStatus('更新完成');
+          else setStatus('已取消');
           return prevResult;
         }
         return checkForUpdates(opts);
@@ -1702,9 +1709,8 @@
     }
 
     activeTaskIsManual = manual;
-    activeTask = (async function () {
+    var task = (async function () {
       try {
-        if (manual) setStatus('检查中…');
         if (!manual) {
           if (!getAutoCheckSetting()) return { status: 'disabled' };
           try {
@@ -1889,13 +1895,20 @@
           } catch (e2) {}
         }
         return { status: 'error', error: msg };
-      } finally {
+      }
+    })();
+    // 必须在赋值之后再等待并清理：若任务在第一个 await 之前就同步返回（如节流/关闭自动检查/离线），
+    // 放在任务内部 finally 里清理会先于外层赋值执行，activeTask 会被重新赋成这个已结束的 Promise，
+    // 之后手动检查 await 它发现结果不在白名单、再次调用 checkForUpdates → 无限微任务递归，页面卡死。
+    activeTask = task;
+    try {
+      return await task;
+    } finally {
+      if (activeTask === task) {
         activeTask = null;
         activeTaskIsManual = false;
       }
-    })();
-
-    return activeTask;
+    }
   }
 
   function cancel() {
