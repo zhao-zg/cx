@@ -94,9 +94,10 @@ self.addEventListener('fetch', event => {
 
   // 安装/更新时 cacheAllTrainings 使用 cache:'no-cache' 发起请求，
   // 由页面侧显式调用 cache.put 管理，SW 不再介入，避免双重写缓存竞争。
+  // no-store 请求（热更文件下载 / 版本探测等）同样显式走网络，避免命中旧缓存导致热更大小校验失败。
   // 注意：Chrome 刷新页面时导航请求的 cache 属性也是 'no-cache'，
   // 必须排除导航请求，否则离线刷新会跳过拦截导致 ERR_INTERNET_DISCONNECTED。
-  if (request.cache === 'no-cache' && request.mode !== 'navigate') return;
+  if ((request.cache === 'no-cache' || request.cache === 'no-store') && request.mode !== 'navigate') return;
 
   const shell = path !== null && (path === '' || path === 'index.html' || path === 'manifest.json'
     || /^(js|css|vendor)\//.test(path));
