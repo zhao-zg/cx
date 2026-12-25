@@ -13,7 +13,7 @@
 
 ## RELEASE FLOW
 ```
-python scripts/bump_version.py apk → .\release.bat（校验/提交 app_config.json + git tag → push）
+python scripts/bump_version.py hot|apk → .\release.bat（自动判定热更/包更：热更 push 分支，包更创建 tag）
 → android-release-offline.yml:
     python main.py → encrypt_app_update.py → cap sync → gradlew assembleRelease → sign → Release
 ```

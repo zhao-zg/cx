@@ -6,7 +6,7 @@
 
 - **技术栈**：Python 3 生成器 + Jinja2 模板 + Capacitor 6（Android 壳）
 - **构建命令**：`python main.py`（重新生成 `output/` 全部静态文件）
-- **发布**：运行 `.\release.bat` → 推送 git tag → GitHub Actions 自动构建签名 APK
+- **发布**：先 `python scripts/bump_version.py hot|apk` 递增版本，再运行 `.\release.bat`（按版本号自动判定热更或包更：热更仅推送分支，包更创建并推送 tag → GitHub Actions 自动构建签名 APK）
   见 [.github/RELEASE_PROCESS.md](.github/RELEASE_PROCESS.md)
 
 ## 项目架构

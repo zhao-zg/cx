@@ -48,7 +48,7 @@ cx/
 │   ├── build-batch-txt.js       # 批次文件夹 TXT → training.json（优先路径）
 │   └── patch-hymn-from-word.py  # TXT 生成后，从晨兴 Word 补丁诗歌图片
 ├── encrypt_app_update.py  # CI 中加密 app-update.js（本地勿运行）
-└── release.bat         # 本地发布：校验/提交版本 + 推送 tag → 触发 CI（版本用 scripts/bump_version.py 递增）
+└── release.bat         # 本地发布：按版本号自动判定热更/包更（热更仅推送分支，包更打 tag）；版本用 scripts/bump_version.py 递增
 ```
 
 ## WHERE TO LOOK
@@ -61,7 +61,7 @@ cx/
 | 修改 PWA 首页 | `src/static/index.html` |
 | 修改安卓构建 | `android/`, `.github/workflows/android-release-offline.yml` |
 | 配置批次/服务器 | `config.yaml` |
-| 发布新版本 | `python scripts/bump_version.py apk` 后 `.\release.bat`（热更只跑 `bump_version.py hot` 并 push） |
+| 发布新版本 | `python scripts/bump_version.py hot|apk` 后 `.\release.bat`（自动判定热更/包更：热更仅推送分支，包更打 tag） |
 | training.json 格式 | 查看 `output/{YYYY-MM}/training.json` 示例 |
 
 ## COMMANDS
@@ -72,7 +72,7 @@ python main.py
 # 安卓开发调试
 npm run android:dev          # build + sync + open Android Studio
 
-# 发布（bump_version.py apk 递增版本并提交后，打 tag 触发 CI 构建 APK）
+# 发布（先用 bump_version.py hot|apk 递增版本，release.bat 自动判定并提交推送/打 tag）
 .\release.bat
 
 # 手动加密/还原 app-update.js（仅在需要本地测试加密时）
