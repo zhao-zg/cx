@@ -176,9 +176,13 @@
     }
     var _ttsSyncCleanup = null;
 
-    /* 获取当前页面的 .page-navigation（章节 tab 栏） */
+    /* 获取当前页面的 .page-navigation（章节 tab 栏；跳过浮动栏里的克隆） */
     function getPageNav() {
-        return document.querySelector('.page-navigation');
+        var all = document.querySelectorAll('.page-navigation');
+        for (var i = 0; i < all.length; i++) {
+            if (!(all[i].closest && all[i].closest('.cx-float-nav'))) return all[i];
+        }
+        return null;
     }
 
     /* .page-navigation 是否仍在视口内 */
@@ -193,24 +197,26 @@
         if (!_el) {
             _el = document.createElement('div');
             _el.className = 'cx-float-nav';
-            _el.setAttribute('role', 'toolbar');
-            _el.setAttribute('aria-orientation', 'horizontal');
-            _el.setAttribute('aria-label', '快捷导航');
+            _el.setAttribute('role', 'navigation');
+            _el.setAttribute('aria-label', '章节导航');
             document.body.appendChild(_el);
 
             // 浮动栏内部点击：阻止冒泡（防止触发外部 document 隐藏逻辑）
-            // nav-link 点击后立即 hide（同章节视图切换用 replaceState，不触发 hashchange）
-            // 设置按钮有自己的 onclick 处理
+            // 返回/搜索/设置按钮各自有 onclick 处理（内部已 hide）；其余 nav-link 点击后立即 hide
             // 点击非交互区域（间隙）→ 收起浮动栏
             _el.addEventListener('click', function(e) {
                 e.stopPropagation();
                 var t = e.target;
                 while (t && t !== _el) {
-                    if (t.classList && t.classList.contains('nav-link')) {
-                        hide(); return; // 路由跳转已在 onclick 里触发，hide 收起浮动栏
-                    }
-                    if (t.classList && t.classList.contains('cx-float-nav-settings')) {
-                        return; // 设置按钮有自己的 onclick，不额外处理
+                    if (t.classList) {
+                        if (t.classList.contains('cx-float-nav-back') ||
+                            t.classList.contains('cx-float-nav-search') ||
+                            t.classList.contains('cx-float-nav-settings')) {
+                            return; // 各自有独立的 onclick
+                        }
+                        if (t.classList.contains('nav-link')) {
+                            hide(); return; // 路由跳转已在 onclick 里触发，hide 收起浮动栏
+                        }
                     }
                     t = t.parentElement;
                 }
@@ -220,7 +226,19 @@
         return _el;
     }
 
-    /* 将当前 .page-navigation 的内容同步到浮动栏 */
+    /* 图标：优先用全站图标集（与页头 theme-toggle-btn 同一齿轮），缺失时用内联兜底 */
+    var ICON_BACK = '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>';
+    var ICON_SETTINGS = '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>';
+    function iconHtml(name, fallback) {
+        var html = '';
+        try {
+            if (typeof window.CX_ICON === 'function') html = window.CX_ICON(name);
+        } catch (e) {}
+        if (html) return html;
+        return '<svg class="cx-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + fallback + '</svg>';
+    }
+
+    /* 将当前 .page-navigation 的内容同步到浮动栏（单行 48px：返回 | 视图 tab | 搜索 | 设置） */
     function syncContent() {
         var pageNav = getPageNav();
         if (!pageNav) return false;
@@ -238,10 +256,15 @@
             withId[i].removeAttribute('id');
         }
 
-        // 克隆的搜索按钮补绑：打开全文搜索并收起浮动栏
-        var cloneSearchBtn = cloned.querySelector('[data-cx-search-clone]');
-        if (cloneSearchBtn) {
-            cloneSearchBtn.addEventListener('click', function(e) {
+        // 搜索：从 tab 行移出、固定在右侧。旧样式靠 #cx-search-btn 命中，
+        // 克隆清 id 后全部失效 → 改用类名 .cx-float-nav-search 承载样式
+        var searchBtn = cloned.querySelector('[data-cx-search-clone]');
+        if (searchBtn) {
+            searchBtn.classList.remove('nav-link');
+            searchBtn.classList.add('cx-float-nav-search');
+            searchBtn.removeAttribute('data-cx-search-clone');
+            if (searchBtn.parentNode) searchBtn.parentNode.removeChild(searchBtn);
+            searchBtn.addEventListener('click', function(e) {
                 if (e && e.preventDefault) e.preventDefault();
                 hide();
                 if (window.CXSearch && window.CXSearch.open) {
@@ -254,34 +277,68 @@
             });
         }
 
-        // 章节标题上下文（取当前页章节标题，提供定位信息）
-        var titleEl = document.createElement('div');
-        titleEl.className = 'cx-float-nav-title';
-        titleEl.setAttribute('aria-hidden', 'true');
-        var titleSrc = document.querySelector('.header--chapter .chapter-title');
-        titleEl.textContent = titleSrc ? titleSrc.textContent.trim() : '当前内容';
+        // 返回：从 tab 行移出，做成左侧图标按钮（跳转与视图切换分层级）
+        var backLink = cloned.querySelector('.nav-link');
+        var hasBack = !!(backLink && backLink.textContent && backLink.textContent.trim() === '返回');
+        if (hasBack) backLink.parentNode.removeChild(backLink);
+        var batchPath = '';
+        var hashMatch = (window.location.hash || '').match(/^#\/([^\/]+)\//);
+        if (hashMatch) batchPath = hashMatch[1];
 
-        // 设置按钮（⚙）移到右上角（绝对定位，见 style.css）
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'cx-float-nav-settings';
-        btn.title = '设置';
-        btn.setAttribute('aria-label', '设置');
-        btn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6M1 12h6m6 0h6"/><path d="M4.2 4.2l4.3 4.3m5.5 5.5l4.3 4.3M4.2 19.8l4.3-4.3m5.5-5.5l4.3-4.3"/></svg>';
-        btn.onclick = function(e) {
+        // 点当前激活 tab：只收起浮层，不再走同 hash 的 navigate（否则整页 scrollTo(0,0) 跳回页首）
+        var activeLink = cloned.querySelector('.nav-link.active');
+        if (activeLink) {
+            activeLink.setAttribute('aria-current', 'page');
+            activeLink.onclick = function(e) { if (e && e.preventDefault) e.preventDefault(); };
+        }
+
+        // 设置（齿轮与页头 theme-toggle-btn 同一图标）
+        var settingsBtn = document.createElement('button');
+        settingsBtn.type = 'button';
+        settingsBtn.className = 'cx-float-nav-settings';
+        settingsBtn.title = '设置';
+        settingsBtn.setAttribute('aria-label', '设置');
+        settingsBtn.innerHTML = iconHtml('settings', ICON_SETTINGS);
+        settingsBtn.onclick = function(e) {
             e.stopPropagation();
             hide();
             if (window.toggleThemePanel) window.toggleThemePanel();
         };
 
-        var head = document.createElement('div');
-        head.className = 'cx-float-nav-head';
-        head.appendChild(titleEl);
-        head.appendChild(btn);
-
         el.innerHTML = '';
-        el.appendChild(head);
-        el.appendChild(cloned);
+        var row = document.createElement('div');
+        row.className = 'cx-float-nav-row';
+
+        if (hasBack) {
+            var backBtn = document.createElement('button');
+            backBtn.type = 'button';
+            backBtn.className = 'cx-float-nav-back';
+            backBtn.title = '返回目录';
+            backBtn.setAttribute('aria-label', '返回目录');
+            backBtn.innerHTML = iconHtml('arrow-left', ICON_BACK);
+            backBtn.onclick = function(e) {
+                e.stopPropagation();
+                hide();
+                if (batchPath && window.CXRouter && typeof window.CXRouter.navigate === 'function') {
+                    window.CXRouter.navigate(batchPath);
+                }
+            };
+            row.appendChild(backBtn);
+            var sep = document.createElement('span');
+            sep.className = 'cx-float-nav-sep';
+            sep.setAttribute('aria-hidden', 'true');
+            row.appendChild(sep);
+        }
+
+        row.appendChild(cloned);
+        if (searchBtn) row.appendChild(searchBtn);
+        row.appendChild(settingsBtn);
+        el.appendChild(row);
+
+        // 篇名只作可读上下文，不再单独占一行
+        var titleSrc = document.querySelector('.header--chapter .chapter-title');
+        var titleText = titleSrc ? titleSrc.textContent.trim() : '';
+        el.setAttribute('aria-label', titleText ? ('章节导航：' + titleText) : '章节导航');
         return true;
     }
 
@@ -456,10 +513,12 @@
         // 交互（滚动 tab 行）时重置自动隐藏计时
         var pn = el.querySelector('.page-navigation');
         if (pn) pn.addEventListener('scroll', resetTimer, { passive: true });
-        // 键盘可达：聚焦首个 tab
-        var first = el.querySelector('.nav-link');
-        if (first && first.focus) {
-            try { first.focus({ preventScroll: true }); } catch (e) { first.focus(); }
+        // 不自动 focus 首个 tab：本浮层由指针点击唤出，程序性聚焦会让 :focus-visible 在触摸端亮出焦点圈；
+        // 键盘用户仍可用 Tab 正常进入浮层（:focus-visible 样式见 style.css）
+        // 窄屏多 tab 时把当前激活 tab 滚入视野，避免打开后看不到当前位置
+        var activeTab = el.querySelector('.page-navigation .nav-link.active');
+        if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+            try { activeTab.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {}
         }
         // 朗读控制条始终与浮动导航栏成对出现：
         // idle 时点克隆的播放键同样可开始/继续朗读，避免想朗读时必须滚回顶部找原始控制条
@@ -535,6 +594,17 @@
         return /^#\/[^\/]+\/\d+\//.test(window.location.hash);
     }
 
+    /* 桌面精确指针（鼠标/触控板）不参与“点空白唤出”：该手势只服务于触屏；
+       混合设备（同时有 coarse）与 jsdom（无 matchMedia）保持原行为 */
+    function isFinePointerOnly() {
+        try {
+            if (!window.matchMedia) return false;
+            return window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;
+        } catch (e) {
+            return false;
+        }
+    }
+
     /* ── 触摸设备时序问题 ──────────────────────────────────────────
        touchstart → ~300ms → click。highlight.js 的 touchstart handler 会
        提前隐藏菜单（_hideSelMenu），等 click 到达时菜单已关，
@@ -580,8 +650,8 @@
             hide();
             return;
         }
-        // 浮动栏未显示 → 仅内容页且 tab 栏不可见且空白处点击时弹出
-        if (isContentPage() && !isPageNavVisible() && isEmptyAreaClick(e)) {
+        // 浮动栏未显示 → 仅内容页、触屏（非纯桌面指针）、tab 栏不可见且空白处点击时弹出
+        if (isContentPage() && !isPageNavVisible() && !isFinePointerOnly() && isEmptyAreaClick(e)) {
             show();
         }
     }, false);

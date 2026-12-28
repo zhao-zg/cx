@@ -1041,12 +1041,20 @@ div.pair-bilingual .pair-en,div.pair-bilingual .pair-en *{text-align:left}
 .image-viewer-overlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:var(--viewer-overlay-bg);z-index:9999;overflow:hidden;touch-action:none}
 
 /* ── 二十五、浮动导航栏（内容页空白处点击唤出）──────────── */
-.cx-float-nav{position:fixed;top:0;left:0;right:0;z-index:991;background:var(--surface);box-shadow:0 6px 18px rgba(15,23,42,.08);display:flex;flex-direction:column;align-items:stretch;transform:translateY(-100%);transition:transform .28s cubic-bezier(.4,0,.2,1);pointer-events:none;padding:env(safe-area-inset-top, 0px) 4px 2px;border-bottom:1px solid var(--border)}
+/* 单行 48px 工具条：返回图标 | 可横滑视图 tab | 搜索 / 设置（固定右侧） */
+.cx-float-nav{position:fixed;top:0;left:0;right:0;z-index:991;background:var(--surface);box-shadow:0 6px 18px rgba(15,23,42,.08);transform:translateY(-100%);transition:transform .28s cubic-bezier(.4,0,.2,1);pointer-events:none;padding:env(safe-area-inset-top, 0px) 0 0;border-bottom:1px solid var(--border)}
 .cx-float-nav.show{transform:translateY(0);pointer-events:auto}
+/* 浮层下缘 12px 渐隐：正文从栏下淡出，而不是被硬切 */
+.cx-float-nav::after{content:'';position:absolute;left:0;right:0;top:100%;height:12px;background:linear-gradient(to bottom,var(--surface),transparent);opacity:0;transition:opacity .2s ease;pointer-events:none}
+.cx-float-nav.show::after{opacity:.9}
+.cx-float-nav-row{display:flex;align-items:center;width:100%;max-width:920px;margin:0 auto;height:48px;box-sizing:border-box;padding:0 6px}
 
-/* 第 1 行：标题 + 设置齿轮 横向排列，齿轮尺寸与 theme-toggle-btn 一致 */
-.cx-float-nav-head{display:flex;align-items:center;gap:8px;padding:2px 4px 0;max-width:920px;margin:0 auto;width:100%}
-.cx-float-nav-title{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;color:var(--text-secondary);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.02em;padding-left:8px;border-left:2px solid var(--brand)}
+/* 左侧返回（图标按钮）+ 发丝分隔线：与视图切换分层级 */
+.cx-float-nav-back{flex:0 0 44px;width:44px;height:44px;padding:0;border:none;background:transparent;color:var(--text-soft);display:inline-flex;align-items:center;justify-content:center;border-radius:50%;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:color .18s ease,background-color .18s ease}
+.cx-float-nav-back:hover{color:var(--brand);background:var(--interactive-soft-hover)}
+.cx-float-nav-back:active{background:var(--interactive-soft-bg)}
+.cx-float-nav-back .cx-icon{width:20px;height:20px}
+.cx-float-nav-sep{flex:0 0 1px;width:1px;height:20px;margin:0 4px;background:var(--border)}
 
 .cx-float-tts-bar{position:fixed;bottom:0;left:0;right:0;z-index:989;transform:translateY(100%);transition:transform .25s cubic-bezier(.4,0,.2,1);pointer-events:none}
 .cx-float-tts-bar.show{transform:translateY(0);pointer-events:auto}
@@ -1067,28 +1075,32 @@ div.pair-bilingual .pair-en,div.pair-bilingual .pair-en *{text-align:left}
 .cx-float-tts-bar .bottom-control-bar .speech-time{margin-top:0;padding-left:0;color:var(--text-muted);font-size:13px;font-weight:500}
 .cx-float-tts-bar .bottom-control-bar .control-select{min-width:44px;min-height:30px;padding:3px 6px;background:transparent;border:1px solid var(--border);border-radius:8px;color:var(--text-soft);font-size:13px;font-weight:500}
 
-/* tab 行：克隆自页面目录栏，只保留按钮样式，去掉外框背景/边框/圆角/阴影 */
-.cx-float-nav .page-navigation{flex:0 0 auto;margin:0 auto;padding:2px 0;display:flex;flex-wrap:nowrap;overflow:visible;width:100%;max-width:920px;background:transparent;border:none;border-radius:0;box-shadow:none}
-.cx-float-nav .page-navigation .nav-link{flex:0 0 auto;height:44px;line-height:44px;padding:0 11px;border-radius:0;background:transparent}
+/* 视图 tab：克隆自页面目录栏，可横滑、两端渐隐；只保留激活下划线这一处强调 */
+.cx-float-nav .page-navigation{flex:1 1 auto;min-width:0;margin:0;padding:0 12px;display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-start;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;background:transparent;border:0;border-radius:0;box-shadow:none;width:auto;max-width:none;font-size:14px;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 10px,#000 calc(100% - 10px),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 10px,#000 calc(100% - 10px),transparent 100%)}
+.cx-float-nav .page-navigation::-webkit-scrollbar{display:none}
+.cx-float-nav .page-navigation .nav-link{flex:0 0 auto;height:48px;line-height:48px;padding:0 12px;border-radius:0;background:transparent;display:inline-flex;align-items:center;justify-content:center}
 .cx-float-nav .page-navigation .nav-link:first-child{padding-left:0}
+.cx-float-nav .page-navigation .nav-link:hover{background:transparent;color:var(--text)}
 .cx-float-nav .page-navigation .nav-link:active{background:transparent;color:var(--brand)}
-.cx-float-nav .page-navigation .nav-link.active{color:var(--heading)}
-.cx-float-nav .page-navigation .nav-link.active::after{width:24px;height:3px;bottom:-1px}
-.cx-float-nav .page-navigation .nav-link#cx-search-btn{flex:0 0 40px;width:40px;min-width:40px;margin-left:auto;padding:0;background:transparent}
-.cx-float-nav .page-navigation .nav-link#cx-search-btn:hover{background:transparent;color:var(--heading)}
-.cx-float-nav .page-navigation .nav-link#cx-search-btn .cx-icon{width:18px;height:18px}
-/* 浮动栏是快捷导航，show() 会 focus 首个 tab（返回），去掉 focus 蓝圈避免视觉干扰 */
-.cx-float-nav .nav-link:focus,.cx-float-nav .nav-link:focus-visible{outline:none}
+.cx-float-nav .page-navigation .nav-link.active{color:var(--heading);font-weight:600}
+.cx-float-nav .page-navigation .nav-link.active::after{width:24px;height:3px;bottom:0;left:50%;transform:translateX(-50%);border-radius:1px;background:var(--brand)}
 
-/* 设置齿轮：与 theme-toggle-btn 保持完全一致的尺寸 */
-.cx-float-nav-settings{flex:0 0 auto;width:40px;height:40px;border:none;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-primary);border-radius:50%;padding:0;-webkit-tap-highlight-color:transparent}
-.cx-float-nav-settings:hover{background:var(--interactive-soft-hover);color:var(--brand)}
-.cx-float-nav-settings:active{background:var(--interactive-soft-bg)}
-.cx-float-nav-settings svg{width:22px;height:22px;transition:transform .3s ease}
-@media (max-width:768px){.cx-float-nav-settings{width:32px;height:32px}.cx-float-nav-settings svg{width:18px;height:18px}}
+/* 右侧搜索 / 设置：不进入滚动区，44px 触区；搜索按钮样式改由类名承载（克隆清 id 后 #cx-search-btn 失效） */
+.cx-float-nav-search,.cx-float-nav-settings{flex:0 0 44px;width:44px;height:44px;min-width:44px;padding:0;border:none;background:transparent;color:var(--text-soft);display:inline-flex;align-items:center;justify-content:center;border-radius:50%;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:color .18s ease,background-color .18s ease}
+.cx-float-nav-search:hover,.cx-float-nav-settings:hover{color:var(--brand);background:var(--interactive-soft-hover)}
+.cx-float-nav-search:active,.cx-float-nav-settings:active{background:var(--interactive-soft-bg)}
+.cx-float-nav-search .cx-icon,.cx-float-nav-settings .cx-icon{width:20px;height:20px}
+
+/* 键盘焦点可见（触摸点击不触发 :focus-visible，不干扰阅读视觉） */
+.cx-float-nav .nav-link:focus-visible,.cx-float-nav-back:focus-visible,.cx-float-nav-search:focus-visible,.cx-float-nav-settings:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px;border-radius:8px}
+
+@media (min-width:768px){
+  .cx-float-nav-row{padding:0 10px}
+}
 
 @media (prefers-reduced-motion:reduce){
   .cx-float-nav{transition:none}
+  .cx-float-nav::after{transition:none}
 }
 .image-viewer-overlay.show{display:flex;align-items:center;justify-content:center}
 .image-viewer-content{width:100%;height:100%;display:flex;align-items:center;justify-content:center;position:relative}
@@ -1115,7 +1127,9 @@ div.pair-bilingual .pair-en,div.pair-bilingual .pair-en *{text-align:left}
 }
 
 /* ── 二十五、阅读进度条 ────────────────────────────────────── */
-.cx-reading-progress{position:fixed;top:0;left:0;right:0;height:2px;background:var(--brand);z-index:9990;width:0%;pointer-events:none;transition:width .1s linear;transform-origin:left}
+.cx-reading-progress{position:fixed;top:0;left:0;right:0;height:2px;background:var(--brand);z-index:9990;width:0%;pointer-events:none;transition:width .1s linear,opacity .2s ease;transform-origin:left}
+/* 浮动顶栏显示期间隐藏 2px 进度条，避免与浮层顶边叠成双线 */
+html.cx-float-bars-visible .cx-reading-progress{opacity:0}
 
 
 /* ── 二十六、首页年份分组标签 ──────────────────────────────── */
