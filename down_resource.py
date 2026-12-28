@@ -10,7 +10,7 @@ import sys
 import time
 import zipfile
 from argparse import ArgumentParser
-from json import dumps
+from json import dumps, loads
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import quote, urlparse
@@ -32,6 +32,10 @@ DOWNLOAD_HEADERS = {
     'Notion-Version': '2022-06-28'
 }
 BASE_URL = "https://mygoodland.notion.site/b1935b21f2874bc4a928cae9385f717d"
+# 负担应用：每篇下的子页面「负担应用」，单独抓取到 resource/{训练}/training-burden.json
+BURDEN_FILE_NAME = 'training-burden.json'
+BURDEN_PAGE_KEYWORD = '负担'
+NOTION_PAGE_BASE_URL = 'https://mygoodland.notion.site/'
 TARGET_EXTENSIONS = ('.doc', '.docx')
 PDB_EXTENSIONS = ('.pdb', '.pdb.zip')
 ZIP_EXTENSIONS = ('.zip',)
@@ -311,6 +315,327 @@ def find_all_child_pages(session: requests.Session, parent_id: str) -> List[Dict
         title = get_block_title(block)
         pages.append({'id': child_id, 'title': title or '(untitled)'})
     return pages
+
+
+# ── 负担应用（单独抓取）───────────────────────────────────────────────────
+
+_CN_DIGIT = {'〇': 0, '零': 0, '一': 1, '二': 2, '三': 3, '四': 4,
+             '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
+_CHAPTER_TITLE_RE = re.compile(r'^\s*第\s*(?P<num>\d+|[〇零一二三四五六七八九十百]+)\s*篇')
+_BURDEN_HEADING_PATTERNS = (
+    (1, re.compile(r'^[一二三四五六七八九十百]+[、.．]')),
+    (2, re.compile(r'^\d{1,2}[、.．)）]')),
+    (2, re.compile(r'^[（(][一二三四五六七八九十百]+[）)]')),
+    (3, re.compile(r'^[（(]\d{1,2}[）)]')),
+    (3, re.compile(r'^[a-zA-Z][、.．)）]')),
+)
+_BURDEN_MARK_CODES = {'b': 'b', 'i': 'i', 's': 's', '_': 'u'}
+_BURDEN_COLOR_NAME_RE = re.compile(r'^[a-z_]+$')
+
+
+def _cn_number_to_int(text: str) -> Optional[int]:
+    """中文/阿拉伯数字序号 → int（仅支持 0-999 的常见写法，如 九、十二、二十）。"""
+    text = (text or '').strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    if text == '十':
+        return 10
+    if '百' in text:
+        left, _, right = text.partition('百')
+        hundreds = _cn_number_to_int(left) if left else 1
+        rest = _cn_number_to_int(right) if right else 0
+        if hundreds is None or rest is None:
+            return None
+        return hundreds * 100 + rest
+    if '十' in text:
+        left, _, right = text.partition('十')
+        tens = _cn_number_to_int(left) if left else 1
+        ones = _cn_number_to_int(right) if right else 0
+        if tens is None or ones is None:
+            return None
+        return tens * 10 + ones
+    value = 0
+    for ch in text:
+        if ch not in _CN_DIGIT:
+            return None
+        value = value * 10 + _CN_DIGIT[ch]
+    return value
+
+
+def _normalize_burden_text(text: str) -> str:
+    """归一化 block 文本：不换行空格/全角空格转普通空格，多空白合并。"""
+    text = (text or '').replace('\u00a0', ' ').replace('\u3000', ' ')
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def _normalize_burden_marks(raw_marks) -> List[str]:
+    """Notion marks → 紧凑 token：b 粗体 / i 斜体 / s 删除线 / u 下划线 /
+    color:<color> 字体颜色 / bg:<color> 背景色 / code 行内代码。
+
+    Notion loadPageChunk 的 marks 形如 [['b'], ['h', 'teal'], ['_']]；
+    经原页面核实，`h` 非 `_background` 值对应文字颜色（文字变色、无背景），
+    `h` 为 `<color>_background` 时对应背景色；`c` 带颜色同字体色、无值视为行内代码。
+    链接（a）只保留文字，未知标记忽略。
+    """
+    if not isinstance(raw_marks, (list, tuple)):
+        return []
+    tokens: List[str] = []
+    for mark in raw_marks:
+        code, value = '', None
+        if isinstance(mark, str):
+            code = mark
+        elif isinstance(mark, (list, tuple)) and mark:
+            code = mark[0]
+            if len(mark) > 1:
+                value = mark[1]
+        if code in _BURDEN_MARK_CODES:
+            token = _BURDEN_MARK_CODES[code]
+        elif code in ('h', 'c'):
+            if code == 'c' and not value:
+                token = 'code'
+            else:
+                raw_color = str(value or 'default').strip().lower()
+                is_bg = raw_color.endswith('_background')
+                base = (raw_color[:-len('_background')] if is_bg else raw_color) or 'default'
+                if not _BURDEN_COLOR_NAME_RE.match(base):
+                    continue
+                token = f'bg:{base}' if is_bg else f'color:{base}'
+        elif code in ('code', 'pre'):
+            token = 'code'
+        else:
+            continue
+        if token not in tokens:
+            tokens.append(token)
+    return tokens
+
+
+def _extract_burden_runs(block: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """提取 block 的富文本片段并归一化空白，保留重点标记（加粗/下划线/字体颜色等）。
+
+    返回 [{'text': '...', 'marks': ['b', 'color:teal']}]；相邻同 marks 片段合并。
+    """
+    props = (block.get('value', {}) or {}).get('properties', {}) or {}
+    raw_runs: List[Dict[str, Any]] = []
+    for part in props.get('title') or []:
+        if not part:
+            continue
+        if isinstance(part, (list, tuple)):
+            text = part[0]
+            marks = _normalize_burden_marks(part[1] if len(part) > 1 else [])
+        else:
+            text = part
+            marks = []
+        if text is None or text == '':
+            continue
+        raw_runs.append({'text': str(text), 'marks': marks})
+    cleaned: List[Dict[str, Any]] = []
+    for run in raw_runs:
+        t = run['text'].replace('\u00a0', ' ').replace('\u3000', ' ')
+        t = re.sub(r'[ \t\r\n]+', ' ', t)
+        if not t:
+            continue
+        if cleaned and cleaned[-1]['text'].endswith(' ') and t.startswith(' '):
+            t = t.lstrip(' ')
+            if not t:
+                continue
+        cleaned.append({'text': t, 'marks': run['marks']})
+    while cleaned and not cleaned[0]['text'].strip():
+        cleaned.pop(0)
+    if cleaned:
+        cleaned[0]['text'] = cleaned[0]['text'].lstrip()
+    while cleaned and not cleaned[-1]['text'].strip():
+        cleaned.pop()
+    if cleaned:
+        cleaned[-1]['text'] = cleaned[-1]['text'].rstrip()
+    merged: List[Dict[str, Any]] = []
+    for run in cleaned:
+        if merged and merged[-1]['marks'] == run['marks']:
+            merged[-1]['text'] += run['text']
+        else:
+            merged.append({'text': run['text'], 'marks': list(run['marks'])})
+    return merged
+
+
+def parse_chapter_number(title: str) -> Optional[int]:
+    """从「第一篇 …」「第01篇 …」解析篇号；非篇标题返回 None。"""
+    match = _CHAPTER_TITLE_RE.match(title or '')
+    if not match:
+        return None
+    return _cn_number_to_int(match.group('num'))
+
+
+def strip_chapter_prefix(title: str) -> str:
+    """去掉篇标题的「第N篇」前缀，返回正题。"""
+    text = _normalize_burden_text(title)
+    match = _CHAPTER_TITLE_RE.match(text)
+    if match:
+        text = text[match.end():]
+    return text.strip()
+
+
+def find_chapter_pages(session: requests.Session, training: Dict[str, str]) -> List[Dict[str, Any]]:
+    """查找训练下的所有「第N篇」页面（直接子页面或 collection_view 数据库行），按篇号排序。
+
+    两种 Notion 结构都支持：
+      - 2026-01/03/04 等：篇页面直接挂在训练页下（page 子块）
+      - 2026-05/06 等：篇是训练页 collection_view 数据库的行（page 块）
+    """
+    blocks = load_page_blocks(session, training['id'])
+    pages: List[Dict[str, Any]] = []
+    for child_id in get_children(blocks, training['id']):
+        block = blocks.get(child_id)
+        if not block or block.get('value', {}).get('type') != 'page':
+            continue
+        title = get_block_title(block)
+        number = parse_chapter_number(title)
+        if number is not None:
+            pages.append({'id': child_id, 'title': title, 'number': number})
+    if not pages:
+        cv = find_collection_view(session, training['id'])
+        if cv:
+            rows = query_collection_rows(session, cv['collection_id'], cv['id'], cv['space_id'])
+            for row in rows:
+                title = get_row_title(row)
+                number = parse_chapter_number(title)
+                row_id = row.get('value', {}).get('id')
+                if number is not None and row_id:
+                    pages.append({'id': row_id, 'title': title, 'number': number})
+    pages.sort(key=lambda item: (item['number'] is None, item['number']))
+    return pages
+
+
+def find_burden_child_page(session: requests.Session,
+                           chapter_page: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """在篇页面下查找「负担应用」子页面（标题含「负担」）。"""
+    blocks = load_page_blocks(session, chapter_page['id'])
+    for child_id in get_children(blocks, chapter_page['id']):
+        block = blocks.get(child_id)
+        if not block or block.get('value', {}).get('type') != 'page':
+            continue
+        title = get_block_title(block).strip()
+        if BURDEN_PAGE_KEYWORD in title:
+            return {'id': child_id, 'title': title}
+    return None
+
+
+def _classify_burden_block(block_type: str, text: str) -> Dict[str, Any]:
+    """把负担应用的一个 block 归类为标题（带层级）或正文段落。
+
+    Notion 中各篇「负担应用」的 block 样式不统一（有的全用 sub_sub_header，
+    有的全用 header_4，有的用 header + sub_header），不能只信 block 类型；
+    优先按文本序号（一、 / 1、 / （一） / （1） / a.）判标题，其次对短行
+    标题样式块判小标题，其余为正文。
+    """
+    for level, pattern in _BURDEN_HEADING_PATTERNS:
+        if pattern.match(text):
+            return {'type': 'heading', 'level': level, 'text': text}
+    if block_type in HEADING_TYPES:
+        if len(text) <= 36 and not re.search(r'[。！？!?]', text):
+            level = 1 if block_type in ('header', 'header_1') else 2
+            return {'type': 'heading', 'level': level, 'text': text}
+    return {'type': 'paragraph', 'text': text}
+
+
+def parse_burden_page(blocks: Dict[str, Any], page_id: str) -> List[Dict[str, Any]]:
+    """解析「负担应用」页面 blocks → 标题/正文段落（保留重点标记 runs）。
+
+    每项形如 {'type':'heading','level':N,'text':...} 或 {'type':'paragraph','text':...}；
+    若原始内容带格式（加粗/下划线/高亮/颜色等）则额外带 'runs' 富文本片段。
+    跳过篇题行（第N篇 …）和「负担应用：」标签；容器块递归展开。
+    """
+    items: List[Tuple[str, str, List[Dict[str, Any]]]] = []
+    seen_title = False
+
+    def walk(block_id: str, depth: int = 0) -> None:
+        nonlocal seen_title
+        if depth > 10:
+            return
+        block = blocks.get(block_id)
+        if not block:
+            return
+        value = block.get('value', {}) or {}
+        block_type = value.get('type')
+        if block_type == 'page':
+            return
+        runs = _extract_burden_runs(block)
+        text = ''.join(run['text'] for run in runs)
+        if text:
+            if not seen_title and _CHAPTER_TITLE_RE.match(text):
+                seen_title = True
+            elif re.fullmatch(r'负担应用[：:]?', text):
+                pass
+            elif not re.fullmatch(r'[\s：:，,。.、；;·\-—…]*', text):
+                items.append((block_type, text, runs))
+        for child_id in value.get('content') or []:
+            walk(child_id, depth + 1)
+
+    for child_id in get_children(blocks, page_id):
+        walk(child_id)
+    result: List[Dict[str, Any]] = []
+    for block_type, text, runs in items:
+        item = _classify_burden_block(block_type, text)
+        if any(run['marks'] for run in runs):
+            item['runs'] = runs
+        result.append(item)
+    return result
+
+
+def build_training_burden(session: requests.Session, training: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """抓取一个训练下各篇的「负担应用」内容；无任何结果时返回 None。"""
+    chapters = find_chapter_pages(session, training)
+    if not chapters:
+        return None
+    out_chapters: List[Dict[str, Any]] = []
+    for chapter in chapters:
+        time.sleep(DRILL_DELAY_SECONDS)
+        burden_page = find_burden_child_page(session, chapter)
+        if not burden_page:
+            continue
+        time.sleep(DRILL_DELAY_SECONDS)
+        blocks = load_page_blocks(session, burden_page['id'])
+        parsed = parse_burden_page(blocks, burden_page['id'])
+        if not parsed:
+            continue
+        page_id = burden_page['id']
+        out_chapters.append({
+            'number': chapter['number'],
+            'title': strip_chapter_prefix(chapter['title']),
+            'page_id': page_id,
+            'page_url': NOTION_PAGE_BASE_URL + page_id.replace('-', ''),
+            'blocks': parsed,
+        })
+    if not out_chapters:
+        return None
+    return {'chapters': out_chapters}
+
+
+def sync_training_burden(session: requests.Session, training: Dict[str, str], folder_name: str,
+                         dry_run: bool = False) -> Optional[Dict[str, Any]]:
+    """抓取并写入 resource/{folder_name}/training-burden.json（内容未变化不写盘）。"""
+    payload = build_training_burden(session, training)
+    if not payload:
+        print('  [负担] 未找到「负担应用」内容')
+        return None
+    numbers = [ch['number'] for ch in payload['chapters']]
+    target = Path('resource') / folder_name / BURDEN_FILE_NAME
+    if dry_run:
+        print(f"  [负担] 发现 {len(payload['chapters'])} 篇（dry-run 不写盘）: {numbers}")
+        return payload
+    existing = None
+    if target.exists():
+        try:
+            existing = loads(target.read_text(encoding='utf-8'))
+        except Exception:
+            existing = None
+    if existing == payload:
+        print(f"  [负担] {len(payload['chapters'])} 篇，内容未变化，跳过写盘: {numbers}")
+        return payload
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(f"  [负担] 已写入 {target}（{len(payload['chapters'])} 篇: {numbers}）")
+    return payload
 
 
 def scan_page_for_pdb(session: requests.Session, page: Dict[str, str]) -> List[Dict[str, Any]]:
@@ -1482,7 +1807,9 @@ def filter_docs_by_type(all_docs: List[Dict[str, Any]], only_types: Sequence[str
 
 def download_notion_documents(base_url: str, only_images: bool = False, pdb_mode: bool = False,
                               only_types: Optional[Sequence[str]] = None,
-                              only_row: Optional[str] = None) -> List[Dict[str, Any]]:
+                              only_row: Optional[str] = None,
+                              burden_only: bool = False,
+                              dry_run: bool = False) -> List[Dict[str, Any]]:
     page_id = extract_page_id(base_url)
     if not page_id:
         print("无法解析页面 ID")
@@ -1515,6 +1842,20 @@ def download_notion_documents(base_url: str, only_images: bool = False, pdb_mode
         # 目录名映射：避免与历史产出目录名不一致（2026-05 秋季长老训练 -> 2026-05 秋季训练）
         folder_name = folder_name.replace('秋季长老训练', '秋季训练')
         print(f"\n处理训练: {training['title']}")
+        
+        # 负担应用：单独抓取每篇下的「负担应用」子页面 → resource/{训练}/training-burden.json
+        if burden_only:
+            try:
+                sync_training_burden(session, training, folder_name, dry_run=dry_run)
+            except Exception as e:
+                print(f"  ⚠ 负担应用抓取失败: {e}")
+            time.sleep(0.5)
+            continue
+        if not pdb_mode and not only_images and not only_row and not only_types:
+            try:
+                sync_training_burden(session, training, folder_name, dry_run=dry_run)
+            except Exception as e:
+                print(f"  ⚠ 负担应用抓取失败: {e}")
         
         # 下载标语诗歌图片 (PDB 模式跳过；--only 指定类型时也跳过，保持语义纯粹；
         # --only-row 行级过滤时同样跳过)
@@ -2003,6 +2344,8 @@ def main() -> None:
     parser.add_argument('--only-row', default=None, metavar='KEYWORD',
                         help='只处理 collection_view 数据库中标题含指定关键词的行（如「资源」，下载打包文件不下载媒体）')
     parser.add_argument('--pdb', action='store_true', help='补充下载PDB文件（仅 < 2025-04 的老训练，正常模式已覆盖新训练）')
+    parser.add_argument('--only-burden', action='store_true',
+                        help='只抓取每篇「负担应用」内容到 resource/{训练}/training-burden.json，不处理文档')
     parser.add_argument('--dry-run', action='store_true', help='只扫描 Notion 页面，不实际下载（用于调试）')
     args = parser.parse_args()
     print('=' * 80)
@@ -2011,6 +2354,9 @@ def main() -> None:
     if args.pdb:
         print('目标: 补充下载老训练（< 2025-04）的 PDB 文件')
         print('保存位置: resource/pdb/{training}/')
+    elif args.only_burden:
+        print('目标: 只抓取每篇「负担应用」内容')
+        print('保存位置: resource/{training}/training-burden.json')
     elif args.only_images:
         print('目标: 下载标语诗歌图片')
     elif args.only_row:
@@ -2025,7 +2371,9 @@ def main() -> None:
     all_docs: List[Dict[str, Any]] = []
     try:
         all_docs = download_notion_documents(args.url, args.only_images, args.pdb,
-                                              args.only, only_row=args.only_row)
+                                              args.only, only_row=args.only_row,
+                                              burden_only=args.only_burden,
+                                              dry_run=args.dry_run)
     except KeyboardInterrupt:
         print('\n\n用户中断下载')
     except Exception as error:

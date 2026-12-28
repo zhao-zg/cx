@@ -8,6 +8,8 @@
   verify <批次短名>    同构检查 + 锚点复现对比（仅当批次配置声明 anchors）
   install <批次短名>   合并结果落盘到 output/<短名>/training-enchs.json
   all <批次短名>       parse → normalize → merge → verify → install 一条龙
+  autoconfig <批次短名> 从对照 PDF + OLD 底座自动生成基础批次配置
+                        （仅当配置不存在；解析/校验不过不落盘）
 
 用法（在 cx 项目根目录运行）：
   G:\\soft\\Python3.12\\python.exe -X utf8 tools/hwmr/hwmr.py all 2026-04
@@ -31,6 +33,7 @@ import parser as hwmr_parser      # noqa: E402
 import normalizer                  # noqa: E402
 import merger                      # noqa: E402
 import verifier                    # noqa: E402
+import autoconfig                  # noqa: E402
 
 TEMP = os.path.join(ROOT, '.temp')
 os.makedirs(TEMP, exist_ok=True)  # CI 环境 .temp 被 gitignore，checkout 后不存在，须主动创建
@@ -164,6 +167,15 @@ def main():
         log(__doc__)
         sys.exit(2)
     cmd_name, short_name = sys.argv[1], sys.argv[2]
+    if cmd_name == 'autoconfig':
+        try:
+            cfg = autoconfig.generate_for_short_name(short_name, ROOT)
+        except autoconfig.AutoConfigError as e:
+            log(f'[FATAL] 自动生成批次配置失败: {e}')
+            sys.exit(1)
+        log(f"[autoconfig] 已生成批次配置: tools/hwmr/batches/{short_name}.json")
+        log(f"[autoconfig] footer_filter = {cfg['footer_filter']}")
+        return
     cfg = load_batch(short_name)
     paths = batch_paths(cfg)
 
@@ -180,7 +192,20 @@ def main():
         merged = json.load(open(paths['merged_tmp'], encoding='utf-8'))
         install(cfg, merged)
     elif cmd_name == 'all':
+        is_auto = bool(cfg.get('_auto_generated'))
         result, problems = cmd_parse(cfg)
+        if is_auto:
+            # 自动配置门禁：解析预警 / 页脚残留 / 结构对不上 OLD / CN-EN 树真差异 → 不安装
+            old = load_old_training(paths, cfg)
+            iso_problems = verifier.isomorphism_problems(result)
+            gate_errors = autoconfig.validate_auto_result(
+                result, old, problems, iso_problems)
+            if gate_errors:
+                log('[FATAL] 自动双语配置校验未通过，不安装 training-enchs.json：')
+                for e in gate_errors:
+                    log(f'  - {e}')
+                log('  需人工核对 PDF 版式后补齐 title_fixes / seg_rules 等配置')
+                sys.exit(3)
         if problems:
             log(f'[WARN] 解析存在 {problems} 处异常预警，继续后续步骤')
         new_norm = cmd_normalize(cfg, new=result)

@@ -1,0 +1,22 @@
+{
+  "_comment": "自动生成的 hwmr 基础配置（main.py 兜底）；仅含页脚正则与 OLD 顶层 meta，title_fixes/seg_rules 留空，解析/校验不过不会落盘，必要时人工核对补齐。",
+  "_auto_generated": true,
+  "batch_name": "2026-06 感恩节特会",
+  "pdf": "resource/2026-06 感恩节特会/晨兴中英对照.pdf",
+  "short_name": "2026-06",
+  "meta": {
+    "path": "local-2026-06",
+    "title": "感恩节国际相调特会",
+    "subtitle": "雅歌中所描绘的得胜生活",
+    "year": "2026",
+    "season": "06 感恩节特会",
+    "has_listen_block": true
+  },
+  "title_fixes": [],
+  "footer_filter": "(?:二[○〇]二六年感恩节国际相调特会\\-第\\d+周晨兴圣言\\-第\\d+[页頁]|二[○〇]二六年感恩节国际相调特会第\\d+周纲要—第\\d+[页頁])",
+  "seg_rules": {},
+  "ch9d2_special": null,
+  "verify": {
+    "exclude_version": true
+  }
+}

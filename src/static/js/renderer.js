@@ -478,6 +478,9 @@
     if (chapter.morning_revivals && chapter.morning_revivals.length > 0) {
       html += link('cx', '晨读');
     }
+    if (hasBurdenContent(chapter)) {
+      html += link('burden', '负担');
+    }
     if (chapter.hymn_number || chapter.hymn_image || (chapter.hymn_lyrics && chapter.hymn_lyrics.length)) {
       html += link('sg', '诗歌');
     }
@@ -940,6 +943,95 @@
       '</div>';
 
     setContent(html, 'zs', batchPath, chapter, training);
+  }
+
+  // ── 视图: burden（负担应用，抓取自 Notion，仅供参考）─────────────────
+
+  // 负担应用内容（down_resource.py 抓取 → training.json 的 chapter.burden）
+  function hasBurdenContent(chapter) {
+    return !!(chapter && chapter.burden && chapter.burden.blocks && chapter.burden.blocks.length);
+  }
+
+  function burdenMarkClass(token) {
+    token = String(token || '');
+    if (token === 'b') return 'bm-b';
+    if (token === 'u') return 'bm-u';
+    if (token === 'i') return 'bm-i';
+    if (token === 's') return 'bm-s';
+    if (token === 'code') return 'bm-code';
+    // 原 Notion 内容以字体颜色为主（color:<color>），少量背景色（bg:<color>）；
+    // 兼容旧数据 token：h:/c: 及 color:<color>_background 同样分别映射
+    if (token.indexOf('bg:') === 0) {
+      var bgColor = token.slice(3).replace(/[^a-z_]/g, '') || 'default';
+      return 'bm-bg-' + bgColor;
+    }
+    if (token.indexOf('color:') === 0 || token.indexOf('h:') === 0 || token.indexOf('c:') === 0) {
+      var color = token.slice(token.indexOf(':') + 1).replace(/[^a-z_]/g, '') || 'default';
+      if (/_background$/.test(color)) return 'bm-bg-' + (color.slice(0, -11) || 'default');
+      return 'bm-color-' + color;
+    }
+    return '';
+  }
+
+  // 按原始片段渲染重点标记（加粗/下划线/字体颜色等），片段内仍支持经文引用弹窗
+  function renderBurdenRuns(runs, box) {
+    var out = '';
+    for (var i = 0; i < runs.length; i++) {
+      var r = runs[i] || {};
+      var t = String(r.text || '');
+      if (!t) continue;
+      var inner = wrapRefs(t, box.val);
+      scanCtxBox(t, box);
+      var cls = '';
+      var marks = r.marks || [];
+      for (var m = 0; m < marks.length; m++) {
+        var c = burdenMarkClass(marks[m]);
+        if (c) cls += (cls ? ' ' : '') + c;
+      }
+      out += cls ? ('<span class="' + cls + '">' + inner + '</span>') : inner;
+    }
+    return out;
+  }
+
+  function renderBurdenBody(chapter) {
+    var blocks = (chapter && chapter.burden && chapter.burden.blocks) || [];
+    if (!blocks.length) return '';
+    var box = toCtxBox(chapter.scripture || '');
+    // 页签内标识：仅供参考（内容抓取自 Notion，非官方发布）
+    var html = '<div class="burden-notice">' + _uiText('本页内容抓取自 Notion，仅供参考', 'For reference only') + '</div>';
+    for (var i = 0; i < blocks.length; i++) {
+      var b = blocks[i] || {};
+      var text = String(b.text || '');
+      var hasRuns = !!(b.runs && b.runs.length);
+      if (!text && !hasRuns) continue;
+      var inner = hasRuns ? renderBurdenRuns(b.runs, box) : wrapRefs(text, box.val);
+      if (!hasRuns) scanCtxBox(text, box);
+      if (b.type === 'heading') {
+        var lv = parseInt(b.level, 10);
+        if (!(lv >= 1 && lv <= 3)) lv = 1;
+        html += '<p class="content-text burden-heading burden-heading-lv' + lv + '">' + inner + '</p>';
+      } else {
+        html += '<p class="content-text">' + inner + '</p>';
+      }
+    }
+    return html;
+  }
+
+  function renderBurden(batchPath, chapter, training) {
+    var nav = buildPageNavigation(batchPath, chapter, 'burden', training);
+    var header = buildChapterHeader(chapter, null, training);
+    var body = hasBurdenContent(chapter)
+      ? renderBurdenBody(chapter)
+      : '<p class="no-content">暂无负担应用内容</p>';
+    var html = '<div class="container">' +
+      header +
+      '<div class="content"><div class="burden-page">' +
+      nav +
+      '<div class="burden-content">' + body + '</div>' +
+      '</div></div>' +
+      buildFooter(training) +
+      '</div>';
+    setContent(html, 'burden', batchPath, chapter, training);
   }
 
   // ── 视图: cx（晨读）────────────────────────────────────────────────────
@@ -1466,7 +1558,7 @@
     try { if(window.Capacitor||window.navigator.standalone||(window.matchMedia&&(window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: minimal-ui)').matches))){sessionStorage.setItem('cx_access','ok');try{document.cookie='cx_access=ok;path=/;max-age=31536000;samesite=lax';}catch(e){};} } catch(e) {}
     setMeta(training);
     document.title = '第' + (chapter ? chapter.number : '') + '篇 - ' + ({
-      cv:'纲目', cx:'晨读', h:'听抄', ts:'详情', sg:'诗歌', zs:'职事信息'
+      cv:'纲目', cx:'晨读', h:'听抄', ts:'详情', sg:'诗歌', zs:'职事信息', burden:'负担'
     }[viewType] || '');
 
     win.CX_TRAINING_PATH = batchPath;  /* 告知 scripture-popup.js 当前训练路径，用于加载 scriptures-data.json */
@@ -1665,6 +1757,13 @@
             if (el.textContent.trim()) segs.push({el: el});
           });
         }
+      } else if (viewType === 'burden') {
+        var burdenContainer = document.querySelector('.burden-content');
+        if (burdenContainer) {
+          burdenContainer.querySelectorAll('.content-text').forEach(function(el){
+            if (el.textContent.trim()) segs.push({el: el});
+          });
+        }
       }
 
       return segs;
@@ -1814,6 +1913,48 @@
       });
   }
 
+  // 拆分一条标语的中英文（经 CXBilingual.splitMotto；无模块时整段视为中文）
+  function splitMottoItem(text) {
+    if (win.CXBilingual && win.CXBilingual.splitMotto) return win.CXBilingual.splitMotto(text);
+    return { cn: String(text || ''), en: '' };
+  }
+
+  // 标语三态渲染：中文=仅中文；英中对照=英主位+中文（横屏两栏）；纯英文=仅英文（缺英文回退中文）
+  function renderMottoParagraphs(mottos) {
+    var out = '';
+    var lines = [];
+    function flushPara() {
+      if (!lines.length) return;
+      out += '<div class="motto-paragraph">' + lines.join('') + '</div>';
+      lines = [];
+    }
+    for (var i = 0; i < mottos.length; i++) {
+      var m = mottos[i];
+      if (m === '###PARAGRAPH_SEPARATOR###') { flushPara(); continue; }
+      var pair = splitMottoItem(m);
+      var cn = pair.cn || '';
+      var en = pair.en || '';
+      if (_isEn()) {
+        var t = en || cn; // 缺英文段兜底中文
+        if (t) lines.push('<span class="motto-line">' + escText(t) + '</span>');
+      } else if (_isEnchs()) {
+        if (en && cn) {
+          lines.push('<div class="motto-pair pair-bilingual">' +
+            '<div class="pair-en motto-line">' + escText(en) + '</div>' +
+            '<div class="pair-cn motto-line">' + escText(cn) + '</div>' +
+            '</div>');
+        } else if (cn || en) {
+          lines.push('<span class="motto-line">' + escText(cn || en) + '</span>');
+        }
+      } else if (cn) {
+        // 中文模式：仅渲染中文；纯英文条目（无中文）跳过
+        lines.push('<span class="motto-line">' + escText(cn) + '</span>');
+      }
+    }
+    flushPara();
+    return out;
+  }
+
   function renderMotto(batchPath) {
     backTopDisable(); // 语录页不显示回到顶部按钮
     if (_scrollSaveTimer) { clearTimeout(_scrollSaveTimer); _scrollSaveTimer = null; }
@@ -1822,6 +1963,7 @@
     showApp();
     rescueThemeBtn();
     loadTraining(batchPath).then(function(training) {
+      var draw = function(enchsDoc) {
       var nav = '<div class="page-navigation">' +
         '<a href="javascript:void(0)" class="nav-link" title="返回主页" onclick="CXRouter.navigate(\'\')">返回主页</a>' +
         '<a href="javascript:void(0)" class="nav-link" title="目录" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '\')">目录</a>' +
@@ -1830,24 +1972,12 @@
         navSearchButton() +
         '</div>';
 
-      var paragraphs = '';
-      var mottos = training.mottos || [];
-      var lines = [];
-      function flushPara() {
-        if (!lines.length) return;
-        paragraphs += '<div class="motto-paragraph">';
-        for (var k = 0; k < lines.length; k++) {
-          paragraphs += '<span class="motto-line">' + escText(lines[k]) + '</span>';
-        }
-        paragraphs += '</div>';
-        lines = [];
-      }
-      for (var i = 0; i < mottos.length; i++) {
-        var m = mottos[i];
-        if (m === '###PARAGRAPH_SEPARATOR###') { flushPara(); }
-        else { lines.push(m); }
-      }
-      flushPara();
+      // 英中/纯英文模式优先用 training-enchs.json 的 mottos；缺失时回退 training.json。
+      // 中文模式无需加载 enchs（拆出中文即可，纯英文条目跳过）
+      var mottos = (enchsDoc && enchsDoc.mottos && enchsDoc.mottos.length)
+        ? enchsDoc.mottos
+        : (training.mottos || []);
+      var paragraphs = renderMottoParagraphs(mottos);
 
       var h1Text = training.subtitle || training.title;
       var html = '<div class="container"><div class="header">' + headerKicker(training) + headerH1(h1Text) + '</div>' +
@@ -1881,6 +2011,11 @@
           }); });
         }
       } catch(e){}
+      };
+      if (_needEnchs() && win.CXBilingual && win.CXBilingual.loadEnchs) {
+        return win.CXBilingual.loadEnchs(batchPath).then(function(enchsDoc) { draw(enchsDoc); });
+      }
+      draw(null);
     }).catch(function(err){
       var isCapacitor = !!(win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform());
       var packHint = isCapacitor
@@ -2051,6 +2186,7 @@
           else if (viewType === 'ts') renderTs(batchPath, chapter, training);
           else if (viewType === 'sg') renderSg(batchPath, chapter, training);
           else if (viewType === 'zs') renderZs(batchPath, chapter, training);
+          else if (viewType === 'burden') renderBurden(batchPath, chapter, training);
           else renderCv(batchPath, chapter, training, chEn);
         };
         if (!blOn || !win.CXBilingual || !win.CXBilingual.loadEnchs) { dispatch(null); return; }

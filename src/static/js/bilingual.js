@@ -532,6 +532,38 @@
     return out;
   }
 
+  // ── 标语中英混排拆分（training.json / training-enchs.json 的 mottos 现状为「中文+英文」拼接）──
+
+  function _hasCjk(s) {
+    return /[\u3400-\u9fff\uf900-\ufaff]/.test(s);
+  }
+
+  /**
+   * 拆分一条标语的中英文：
+   * - 纯英文 → {cn:'', en:text}
+   * - 纯中文 → {cn:text, en:''}
+   * - 中英拼接（如「…的原则。Job reveals…」「…信靠祂的人God does not…」）→ 在英文起点切开，
+   *   英文开头的引号一并归入 en；中文内部夹有英文单词但后续仍有中文时不会误切。
+   * @returns {{cn:string, en:string}}
+   */
+  function splitMotto(text) {
+    var s = String(text == null ? '' : text).trim();
+    if (!s) return { cn: '', en: '' };
+    if (!_hasCjk(s)) return { cn: '', en: s };
+    for (var i = 1; i < s.length; i++) {
+      if (!/[A-Za-z]/.test(s.charAt(i))) continue;
+      if (/[A-Za-z]/.test(s.charAt(i - 1))) continue; // 英文单词内部
+      var rest = s.slice(i);
+      if (_hasCjk(rest)) continue; // 英文起点之后仍有中文：属于中文段内的英文，不切
+      var j = i;
+      while (j > 0 && (s.charAt(j - 1) === '"' || s.charAt(j - 1) === '“')) j--;
+      var cn = s.slice(0, j).trim();
+      var en = s.slice(j).trim();
+      if (cn && en && _hasCjk(cn)) return { cn: cn, en: en };
+    }
+    return { cn: s, en: '' };
+  }
+
   win.CXBilingual = {
     getLangMode: getLangMode,
     setLangMode: setLangMode,
@@ -542,6 +574,7 @@
     getEnchs: getEnchs,
     pairEn: pairEn,
     pairEnTree: pairEnTree,
+    splitMotto: splitMotto,
     wrapEnRefs: wrapEnRefs,
     resetEnRefContext: resetEnRefContext,
   };

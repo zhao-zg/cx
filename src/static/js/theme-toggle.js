@@ -2014,7 +2014,8 @@
         try {
             var path = (window.CXRouter && window.CXRouter.currentPath) ? window.CXRouter.currentPath() : '';
             var parts = String(path || '').split('/').filter(Boolean);
-            if (parts.length >= 3 && window.CXRouter && window.CXRouter.navigateReplace) {
+            var isMottoView = parts.length === 2 && (parts[1] === 'motto' || parts[1] === 'motto_song');
+            if ((parts.length >= 3 || isMottoView) && window.CXRouter && window.CXRouter.navigateReplace) {
                 window.CXRouter.navigateReplace(path); // 英中数据异步加载，重渲染自动等待 enchs
             }
         } catch (e) {}

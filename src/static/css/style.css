@@ -763,6 +763,9 @@ div.pair-bilingual .pair-en,div.pair-bilingual .pair-en *{text-align:left}
 .motto-paragraph{padding:8px 20px;margin:0 0 8px;line-height:2.1;font-size:1.05em;color:var(--text)}
 .motto-paragraph .motto-line{display:block;margin-bottom:2px}
 .motto-paragraph .motto-line:last-child{margin-bottom:0}
+.motto-paragraph .motto-pair{margin-bottom:10px;gap:4px 16px}
+.motto-paragraph .motto-pair:last-child{margin-bottom:0}
+.motto-paragraph .motto-pair .pair-cn{margin-bottom:0}
 .motto-paragraph:last-child{margin-bottom:0}
 .no-motto{padding:40px 20px;text-align:center;color:var(--text-muted);font-size:0.95em}
 @media(min-width:768px){
@@ -1670,3 +1673,79 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
 @media(min-width:1024px){
     #homeView .cx-auto-progress-card{padding:0 46px}
 }
+
+/* ── 负担应用页签（独立视图，抓取自 Notion，仅供参考）──────────────── */
+.burden-page{box-sizing:border-box}
+.content .burden-page{padding:0;margin:0;max-width:none}
+.burden-page .page-navigation{margin-top:2px}
+.burden-page .burden-content{margin-top:4px}
+.burden-page .burden-notice{
+    margin:4px 0 16px;
+    padding:8px 12px;
+    border:1px solid var(--border);
+    border-left:3px solid var(--brand);
+    border-radius:6px;
+    background:var(--surface-alt);
+    color:var(--text-muted);
+    font-size:0.86em;
+    line-height:1.6;
+}
+.burden-page .burden-heading{
+    text-indent:0;
+    padding-inline:0;
+    font-weight:600;
+    color:var(--heading);
+    line-height:1.65;
+    text-align:left;
+}
+.burden-page .burden-heading-lv1{margin:18px 0 8px;font-size:1.08em}
+.burden-page .burden-heading-lv2{margin:14px 0 6px;font-size:1.02em}
+.burden-page .burden-heading-lv3{margin:12px 0 6px;font-size:1em}
+.burden-page .burden-heading:first-child{margin-top:6px}
+/* 保留原 Notion 内容重点标记：加粗 / 下划线 / 删除线 / 斜体 / 字体颜色 */
+.burden-page .bm-b{font-weight:700}
+.burden-page .bm-u{text-decoration:underline;text-underline-offset:2px}
+.burden-page .bm-i{font-style:italic}
+.burden-page .bm-s{text-decoration:line-through}
+.burden-page .bm-code{
+    padding:0 3px;
+    border-radius:3px;
+    background:var(--surface-alt);
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+    font-size:0.92em;
+}
+/* 字体颜色对齐原 Notion 页面：红 #cf5148、蓝 #387dc9、青绿 #50946e 等 */
+.burden-page .bm-color-red{color:#cf5148}
+.burden-page .bm-color-blue{color:#387dc9}
+.burden-page .bm-color-teal{color:#50946e}
+.burden-page .bm-color-green{color:#448361}
+.burden-page .bm-color-yellow{color:#cb912f}
+.burden-page .bm-color-orange{color:#d9730d}
+.burden-page .bm-color-purple{color:#9065b0}
+.burden-page .bm-color-pink{color:#c14c8a}
+.burden-page .bm-color-brown{color:#9f7344}
+.burden-page .bm-color-gray{color:#787774}
+.burden-page .bm-color-default{color:inherit}
+[data-theme="dark"] .burden-page .bm-color-red{color:#ff8d85}
+[data-theme="dark"] .burden-page .bm-color-blue{color:#6fb3e6}
+[data-theme="dark"] .burden-page .bm-color-teal{color:#6cc79f}
+[data-theme="dark"] .burden-page .bm-color-green{color:#6fcf97}
+[data-theme="dark"] .burden-page .bm-color-yellow{color:#e8c56b}
+[data-theme="dark"] .burden-page .bm-color-orange{color:#f2a45c}
+[data-theme="dark"] .burden-page .bm-color-purple{color:#c2a2e0}
+[data-theme="dark"] .burden-page .bm-color-pink{color:#ee9bc4}
+[data-theme="dark"] .burden-page .bm-color-brown{color:#c9a37a}
+[data-theme="dark"] .burden-page .bm-color-gray{color:#a8a7a3}
+/* 原内容少量背景色（Notion *_background）仍按浅底色呈现 */
+.burden-page .bm-bg-red{background:rgba(229,62,62,.18);border-radius:3px}
+.burden-page .bm-bg-blue{background:rgba(49,130,206,.18);border-radius:3px}
+.burden-page .bm-bg-teal{background:rgba(0,168,160,.22);border-radius:3px}
+.burden-page .bm-bg-green{background:rgba(56,161,105,.20);border-radius:3px}
+.burden-page .bm-bg-yellow{background:rgba(214,158,46,.26);border-radius:3px}
+.burden-page .bm-bg-orange{background:rgba(221,107,32,.22);border-radius:3px}
+.burden-page .bm-bg-purple{background:rgba(128,90,213,.20);border-radius:3px}
+.burden-page .bm-bg-pink{background:rgba(213,63,140,.18);border-radius:3px}
+.burden-page .bm-bg-brown{background:rgba(150,110,80,.20);border-radius:3px}
+.burden-page .bm-bg-gray{background:rgba(128,128,128,.20);border-radius:3px}
+.burden-page .bm-bg-default{background:rgba(0,0,0,.06);border-radius:3px}
+[data-theme="dark"] .burden-page .bm-bg-default{background:rgba(255,255,255,.10)}

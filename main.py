@@ -501,8 +501,8 @@ def copy_extra_jsons(batch_folder, output_dir):
     copied = []
     for extra_json in sorted(glob.glob(os.path.join(batch_folder, '*.json'))):
         extra_name = os.path.basename(extra_json)
-        if extra_name in ('training.json', 'training-enchs.json'):
-            continue  # training.json 由构建管道生成；enchs 由 hwmr 直接写 output，防旧文件覆盖
+        if extra_name in ('training.json', 'training-enchs.json', 'training-burden.json'):
+            continue  # training.json 由构建管道生成；enchs 由 hwmr 直接写 output；burden 已合并进 training.json
         try:
             shutil.copy2(extra_json, os.path.join(output_dir, extra_name))
             copied.append(extra_name)
@@ -512,11 +512,64 @@ def copy_extra_jsons(batch_folder, output_dir):
     return copied
 
 
+def merge_burden_into_training(batch_folder, output_dir):
+    """把 resource/{批次}/training-burden.json 合并到 training.json 各篇的 burden 字段。
+
+    负担数据由 down_resource.py 单独抓取（Notion 每篇下的「负担应用」子页面）。
+    仅在批次目录存在 training-burden.json 时合并；按篇号对应 chapter.number，
+    未匹配的篇保持原样。返回成功合并的篇数。
+    """
+    burden_path = os.path.join(batch_folder, 'training-burden.json')
+    training_path = os.path.join(output_dir, 'training.json')
+    if not os.path.exists(burden_path) or not os.path.exists(training_path):
+        return 0
+    try:
+        with open(burden_path, encoding='utf-8') as f:
+            burden_data = json.load(f)
+        with open(training_path, encoding='utf-8') as f:
+            training_data = json.load(f)
+    except Exception as e:
+        print(f"  ⚠ 负担内容合并失败（读取）: {e}")
+        return 0
+    by_number = {}
+    for item in burden_data.get('chapters', []) or []:
+        if isinstance(item, dict) and isinstance(item.get('number'), int) and item.get('blocks'):
+            by_number[item['number']] = item
+    if not by_number:
+        return 0
+    merged = 0
+    for chapter in training_data.get('chapters', []) or []:
+        number = chapter.get('number')
+        item = by_number.get(number) if isinstance(number, int) else None
+        if not item:
+            continue
+        chapter['burden'] = {
+            'page_id': item.get('page_id', ''),
+            'page_url': item.get('page_url', ''),
+            'blocks': item.get('blocks', []),
+        }
+        merged += 1
+    if not merged:
+        print(f"  ⚠ 负担内容未匹配到任何篇（抓取 {len(by_number)} 篇）")
+        return 0
+    try:
+        with open(training_path, 'w', encoding='utf-8') as f:
+            json.dump(training_data, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"  ⚠ 负担内容合并失败（写入）: {e}")
+        return 0
+    print(f"  ✓ 负担应用内容已合并: {merged}/{len(by_number)} 篇")
+    return merged
+
+
 def run_hwmr_bilingual_pipeline(safe_batch_name, batch_folder, output_dir):
     """
     构建时自动运行 hwmr 双语管线：PDF → NEW 双语树 → merge OLD 底座 → training-enchs.json。
 
     触发条件：tools/hwmr/batches/<短名>.json 批次配置存在。
+    兜底：配置不存在但批次含 晨兴中英对照.pdf 时，先调 hwmr.py autoconfig
+    自动生成基础配置（页脚正则来自 PDF 实测、meta 来自 OLD 底座）再跑管线；
+    自动配置批次解析/校验异常时显式告警且不安装 training-enchs.json。
     管线产物由 hwmr install 直接落盘到 output/<短名>/training-enchs.json（不入库，
     .gitignore 已排除），不经 resource 中转。
     必须在 output/<短名>/training.json 生成之后调用（merge 依赖 OLD 底座）。
@@ -534,19 +587,48 @@ def run_hwmr_bilingual_pipeline(safe_batch_name, batch_folder, output_dir):
         return h.hexdigest()
 
     project_root = os.path.dirname(os.path.abspath(__file__))
-    cfg_path = os.path.join(project_root, 'tools', 'hwmr', 'batches', f'{safe_batch_name}.json')
+    hwmr_dir = os.path.join(project_root, 'tools', 'hwmr')
+    hwmr_cli = os.path.join(hwmr_dir, 'hwmr.py')
+    cfg_path = os.path.join(hwmr_dir, 'batches', f'{safe_batch_name}.json')
+    env = os.environ.copy()
+    env['PYTHONIOENCODING'] = 'utf-8'
+    auto_generated = False
     if not os.path.exists(cfg_path):
-        # 无双语配置的普通批次；但批次含对照 PDF 时提示补配置
-        if os.path.exists(os.path.join(batch_folder, '晨兴中英对照.pdf')):
-            print(f"  ℹ 双语提示: 批次含 晨兴中英对照.pdf 但无 hwmr 批次配置 "
-                  f"({os.path.relpath(cfg_path, project_root)})，跳过双语生成")
-        return
+        # 无配置：批次含对照 PDF 时自动生成基础配置兜底，否则静默跳过
+        if not os.path.exists(os.path.join(batch_folder, '晨兴中英对照.pdf')):
+            return
+        print(f"  🔧 检测到对照 PDF 但无 hwmr 批次配置，自动生成基础配置: {safe_batch_name} ...")
+        try:
+            ac = subprocess.run(
+                [sys.executable, '-X', 'utf8', hwmr_cli, 'autoconfig', safe_batch_name],
+                cwd=project_root,
+                capture_output=True, text=True,
+                encoding='utf-8', errors='replace',
+                timeout=120, env=env,
+            )
+        except subprocess.TimeoutExpired:
+            print("  ⚠ 双语告警: 自动生成双语配置超时（120s），本批次不生成双语版")
+            return
+        except Exception as e:
+            print(f"  ⚠ 双语告警: 自动生成双语配置进程异常: {e}，本批次不生成双语版")
+            return
+        ac_out = ((ac.stdout or '') + '\n' + (ac.stderr or '')).strip()
+        for line in ac_out.split('\n') if ac_out else []:
+            print(f"    {line}")
+        if ac.returncode != 0 or not os.path.exists(cfg_path):
+            print(f"  ⚠ 双语告警: 自动生成双语配置失败 (exit {ac.returncode})，"
+                  f"本批次不生成双语版，需人工补齐配置")
+            return
+        auto_generated = True
+        print(f"  ✓ 已自动生成双语批次配置: {os.path.relpath(cfg_path, project_root)}"
+              f"（解析/校验不通过不会落盘）")
     try:
         with open(cfg_path, encoding='utf-8') as f:
             cfg = json.load(f)
     except Exception as e:
         print(f"  ⚠ 双语批次配置读取失败 {cfg_path}: {e}")
         return
+    is_auto_cfg = auto_generated or bool(cfg.get('_auto_generated'))
 
     pdf_path = os.path.join(project_root, cfg.get('pdf', ''))
     old_training = os.path.join(output_dir, 'training.json')
@@ -559,7 +641,6 @@ def run_hwmr_bilingual_pipeline(safe_batch_name, batch_folder, output_dir):
         return
 
     # ── 输入指纹：任何输入变化都触发重跑 ──
-    hwmr_dir = os.path.join(project_root, 'tools', 'hwmr')
     try:
         with open(old_training, encoding='utf-8') as f:
             old_data = json.load(f)
@@ -571,7 +652,8 @@ def run_hwmr_bilingual_pipeline(safe_batch_name, batch_folder, output_dir):
                 json.dumps(old_data, ensure_ascii=False, sort_keys=True).encode('utf-8')
             ).hexdigest(),
         }
-        for name in ('hwmr.py', 'parser.py', 'normalizer.py', 'merger.py', 'verifier.py'):
+        for name in ('hwmr.py', 'parser.py', 'normalizer.py', 'merger.py', 'verifier.py',
+                     'autoconfig.py'):
             p = os.path.join(hwmr_dir, name)
             if os.path.exists(p):
                 fp_src[name] = _file_md5(p)
@@ -593,10 +675,7 @@ def run_hwmr_bilingual_pipeline(safe_batch_name, batch_folder, output_dir):
         except Exception:
             pass  # 指纹文件缺失/损坏：视为需重跑
 
-    hwmr_cli = os.path.join(hwmr_dir, 'hwmr.py')
     print(f"\n  🌐 运行 hwmr 双语管线: {safe_batch_name} ...")
-    env = os.environ.copy()
-    env['PYTHONIOENCODING'] = 'utf-8'
     try:
         result = subprocess.run(
             [sys.executable, '-X', 'utf8', hwmr_cli, 'all', safe_batch_name],
@@ -615,7 +694,17 @@ def run_hwmr_bilingual_pipeline(safe_batch_name, batch_folder, output_dir):
         for line in result.stderr.strip().split('\n'):
             print(f"    {line}")
     if result.returncode != 0:
-        print(f"  ⚠ 双语管线失败 (exit {result.returncode})，批次继续（无双语版）")
+        if is_auto_cfg:
+            print(f"  ⚠ 双语告警: 自动双语配置未通过解析/校验 (exit {result.returncode})，"
+                  f"双语数据未落盘，本批次仅中文版")
+            if os.path.exists(enchs_out):
+                try:
+                    os.remove(enchs_out)
+                    print("    已移除旧 training-enchs.json，避免继续使用过期双语数据")
+                except Exception as e:
+                    print(f"    旧双语产物移除失败: {e}")
+        else:
+            print(f"  ⚠ 双语管线失败 (exit {result.returncode})，批次继续（无双语版）")
         tail_lines = 30
     else:
         tail_lines = 8
@@ -823,6 +912,9 @@ def process_batch_txt(batch_folder, config, batch_config, safe_batch_name, txt_f
                     print(f"  ✓ 从磁盘补充 hymn_images 引用")
             except Exception as _e:
                 print(f"  ⚠ hymn_images 回退补充失败: {_e}")
+
+    # ── 负担应用合并：resource/{批次}/training-burden.json → training.json 各篇 burden 字段 ──
+    merge_burden_into_training(batch_folder, output_dir)
 
     # ── 双语管线：批次有 hwmr 配置时自动生成 training-enchs.json ──
     # 必须在 training.json（OLD 底座）生成后调用
@@ -1100,6 +1192,9 @@ def process_batch_epub(batch_folder, config, batch_config, safe_batch_name, epub
                 except Exception as _e:
                     print(f"  ⚠ hymn_number TXT 补充失败: {_e}")
 
+    # ── 负担应用合并：resource/{批次}/training-burden.json → training.json 各篇 burden 字段 ──
+    merge_burden_into_training(batch_folder, output_dir)
+
     # ── 双语管线：批次有 hwmr 配置时自动生成 training-enchs.json ──
     # 必须在 training.json（OLD 底座）生成后调用
     run_hwmr_bilingual_pipeline(safe_batch_name, batch_folder, output_dir)
@@ -1246,6 +1341,9 @@ def process_batch(batch_folder, config, bible_dict: BibleDict = None):
         return None
 
     print(f"✓ 完成: {output_dir}/training.json")
+
+    # ── 负担应用合并：resource/{批次}/training-burden.json → training.json 各篇 burden 字段 ──
+    merge_burden_into_training(batch_folder, output_dir)
 
     # ── 双语管线：批次有 hwmr 配置时自动生成 training-enchs.json ──
     # 必须在 training.json（OLD 底座）生成后调用

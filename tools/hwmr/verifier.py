@@ -62,6 +62,11 @@ def verify_isomorphism(new, log=print):
     return same, diff, prefix, problems
 
 
+def isomorphism_problems(new):
+    """仅返回真差异列表（静默，供自动配置门禁复用；不产生日志）。"""
+    return verify_isomorphism(new, log=lambda *a, **k: None)[3]
+
+
 # ================= 归一后 NEW CN vs OLD 中文底座 残余差异报告 =================
 
 def _flat_titles(nodes):

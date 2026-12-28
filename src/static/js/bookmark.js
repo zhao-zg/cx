@@ -21,6 +21,7 @@
         ts: '详情',
         sg: '诗歌',
         zs: '职事摘录',
+        burden: '负担',
         motto: '标语',
         motto_song: '诗歌'
     };
@@ -486,7 +487,7 @@
 
                     // 添加当前页书签
                     if (t.getAttribute('data-action') === 'add') {
-                        var viewLabels = {cv:'纲目', cx:'晨读', h:'听抄', ts:'详情', sg:'诗歌', zs:'职事摘录', motto:'标语', motto_song:'诗歌'};
+                        var viewLabels = {cv:'纲目', cx:'晨读', h:'听抄', ts:'详情', sg:'诗歌', zs:'职事摘录', burden:'负担', motto:'标语', motto_song:'诗歌'};
                         var p = curParts;
                         // 从缓存的训练数据中获取标题
                         var trainTitle = '';
