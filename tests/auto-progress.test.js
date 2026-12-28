@@ -350,6 +350,7 @@ test('首页、设置面板和构建脚本已接入 auto-progress.js', () => {
   assert.match(theme, /id="autoProgressBtn"/);
   assert.ok(theme.includes('CXAutoProgress.initSettingsUI'));
   assert.ok(renderer.includes('loadTraining: loadTraining'));
+  assert.ok(renderer.includes('getTodayDayIndex'));
   assert.ok(mainPy.includes("'auto-progress.js'"));
   assert.ok(generatorPy.includes("'auto-progress.js'"));
 });
@@ -471,6 +472,107 @@ test('启用自动进度后当天不会因为保存设置突然跳转', async ()
     t.api.saveConfig({ enabled: true, path: '2026-01', chapter: 1, anchorWeek: ANCHOR });
     assert.equal(await t.api.maybeAutoOpenToday(new Date()), false);
     assert.deepEqual(navs, []);
+  } finally {
+    t.dom.window.close();
+  }
+});
+
+test('当日自动目标缓存：同日重开/重渲染仍可取回今日天索引，不回退旧朗读天', async () => {
+  const trainings = {
+    '2026-01': { title: '春季训练', chapters: weekChapters('晨兴篇') }
+  };
+  const t = boot(trainings);
+  const navs = [];
+  try {
+    await documentReady(t.win);
+    t.win.CXRouter = {
+      navigate: function (hash) { navs.push(hash); },
+      currentPath: function () { return ''; }
+    };
+    t.api.saveConfig({ enabled: true, path: '2026-01', chapter: 1, anchorWeek: ANCHOR });
+    t.win.localStorage.removeItem(t.api.OPEN_DATE_KEY);
+
+    const wed = date(2026, 12, 9);
+    assert.equal(await t.api.maybeAutoOpenToday(wed), true);
+    assert.equal(t.win.localStorage.getItem(t.api.OPEN_DATE_KEY), '2026-12-09');
+
+    // 一次性 cx_bm_day 已被首次渲染消费；当日目标缓存仍应返回今天的天索引
+    t.win.localStorage.removeItem('cx_bm_day:2026-01/1/cx');
+    t.win.localStorage.setItem('cx_speech:2026-01/1/cx', JSON.stringify({ pct: 0.5, day: 1, ts: 1 }));
+    assert.equal(t.api.getTodayDayIndex('2026-01', 1, wed), 2);
+    // 其他篇、其他训练、其他日期不命中
+    assert.equal(t.api.getTodayDayIndex('2026-01', 2, wed), -1);
+    assert.equal(t.api.getTodayDayIndex('2026-02', 1, wed), -1);
+    assert.equal(t.api.getTodayDayIndex('2026-01', 1, date(2026, 12, 10)), -1);
+
+    // 同一交易日再次触发（已记录打开）：不重复跳转，目标缓存保持有效
+    assert.equal(await t.api.maybeAutoOpenToday(wed), false);
+    assert.equal(t.api.getTodayDayIndex('2026-01', 1, wed), 2);
+    assert.equal(navs.length, 1);
+  } finally {
+    t.dom.window.close();
+  }
+});
+
+test('当日自动目标缓存：升级当天缺缓存时补写目标，当前停在目标页时原地重渲染', async () => {
+  const trainings = {
+    '2026-01': { title: '春季训练', chapters: weekChapters('晨兴篇') }
+  };
+  const t = boot(trainings);
+  const navs = [];
+  try {
+    await documentReady(t.win);
+    t.win.CXRouter = {
+      navigate: function (hash) { navs.push('nav:' + hash); },
+      navigateReplace: function (hash) { navs.push('replace:' + hash); },
+      currentPath: function () { return '2026-01/1/cx'; }
+    };
+    const wed = date(2026, 12, 9);
+    t.api.saveConfig({ enabled: true, path: '2026-01', chapter: 1, anchorWeek: ANCHOR });
+    t.win.localStorage.setItem(t.api.OPEN_DATE_KEY, '2026-12-09');
+    t.win.localStorage.removeItem(t.api.TARGET_KEY);
+    assert.equal(t.api.getTodayDayIndex('2026-01', 1, wed), -1);
+
+    assert.equal(await t.api.maybeAutoOpenToday(wed), false);
+    await new Promise(function (resolve) { setTimeout(resolve, 0); });
+    assert.equal(t.api.getTodayDayIndex('2026-01', 1, wed), 2);
+    assert.deepEqual(navs, ['replace:2026-01/1/cx']);
+  } finally {
+    t.dom.window.close();
+  }
+});
+
+test('当日自动目标缓存：原样重存保留，修改配置或关闭自动进度后失效', async () => {
+  const trainings = {
+    '2026-01': { title: '春季训练', chapters: weekChapters('晨兴篇') }
+  };
+  const t = boot(trainings);
+  try {
+    await documentReady(t.win);
+    t.win.CXRouter = {
+      navigate: function () {},
+      currentPath: function () { return ''; }
+    };
+    t.api.saveConfig({ enabled: true, path: '2026-01', chapter: 1, anchorWeek: ANCHOR });
+    t.win.localStorage.removeItem(t.api.OPEN_DATE_KEY);
+    const wed = date(2026, 12, 9);
+    assert.equal(await t.api.maybeAutoOpenToday(wed), true);
+    assert.equal(t.api.getTodayDayIndex('2026-01', 1, wed), 2);
+
+    // 参数未变的原样重存：保留当日目标缓存
+    t.api.saveConfig({ enabled: true, path: '2026-01', chapter: 1, anchorWeek: ANCHOR });
+    assert.equal(t.api.getTodayDayIndex('2026-01', 1, wed), 2);
+
+    // 修改篇目后旧目标作废
+    t.api.saveConfig({ enabled: true, path: '2026-01', chapter: 2, anchorWeek: ANCHOR });
+    assert.equal(t.api.getTodayDayIndex('2026-01', 1, wed), -1);
+
+    // 关闭自动进度后不再命中（即使手动写入旧缓存）
+    t.api.saveConfig({ enabled: false, path: '2026-01', chapter: 1, anchorWeek: ANCHOR });
+    t.win.localStorage.setItem(t.api.TARGET_KEY, JSON.stringify({
+      date: '2026-12-09', path: '2026-01', chapterNumber: 1, dayIndex: 2, view: 'cx'
+    }));
+    assert.equal(t.api.getTodayDayIndex('2026-01', 1, wed), -1);
   } finally {
     t.dom.window.close();
   }

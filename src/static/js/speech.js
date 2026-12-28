@@ -681,6 +681,15 @@
       //   等流程置 -1，导致静止 posMs=0 被误判为「新推进」而反复刷新时间戳，
       //   停滞检测永不触发（端到端测试已复现此竞态）。
       var _maxAcceptedPosMs = -1;   // 本次 speak 接受过的最大 posMs
+      // ★ 原生播放推进守卫（周期检查）：替代旧的一次性 7s/20s 定时器。
+      //   旧实现：首个 ttsPosition 若晚于 ~1.5s 到达（首次合成常见 2-5s），7s 检查时
+      //   「距上次推进」不足 5.5s 直接跳过且不再复查，只能拖到 20s 兜底才停下，
+      //   期间界面假播放（时间在走、没有声音），诊断也拿不到降级原因。
+      var _nativeGuardTimer   = null;
+      var _nativeGuardDone    = false;
+      function clearNativeGuard() {
+        if (_nativeGuardTimer) { clearInterval(_nativeGuardTimer); _nativeGuardTimer = null; }
+      }
       var _originalTotalDuration = 0; // 原始估算总时长（不受倍速覆盖，用于 charsPerSec 插值）
       // -- 预构建缓存 ----------------------------------------------------------
       // prebuildText() 在页面加载时预提取文本和 segmentMap，
@@ -1147,6 +1156,7 @@
 
       function resetState() {
         ++_speakGeneration;
+        clearNativeGuard();
         // 注意：不再移除 hashchange 监听器 _hashStopNav。
         // 移除后，若翻页（day pager showPage）→ cancel → resetState 移除了监听器，
         // 用户再次播放时 init() 未重新执行，hashchange 无法停止朗读，
@@ -1246,6 +1256,11 @@
         _lastPosMs = -1;
         _lastPosAdvanceAt = 0;    // 每次 speak 重置停滞计时基准
         _maxAcceptedPosMs = -1;   // 同步重置历史最大位置
+        clearNativeGuard();
+        _nativeGuardDone = false;
+        if (window.CXSpeech && window.CXSpeech._setDiag) {
+          window.CXSpeech._setDiag({ posStalled: false }); // 新一轮 speak：重置上轮停滞标记
+        }
 
         if (typeof NativeTTS.addListener === 'function') {
           var _speakCallTime = Date.now(); // nativeSpeak 调用时刻
@@ -1341,6 +1356,7 @@
             var status = result && result.status;
             console.log('[CXSpeech] speak resolved: status=' + status + ' gen=' + gen + ' curGen=' + _speakGeneration);
             if (gen !== _speakGeneration) return;
+            clearNativeGuard();
             if (status === 'cancelled' || status === 'stopped') return;
             // ★ NativeTTS 成功播放完成，重置失败计数
             _nativeTTSFailCount = 0;
@@ -1351,6 +1367,7 @@
           .catch(function (err) {
             console.log('[CXSpeech] speak rejected: ' + (err && (err.message || err)) + ' gen=' + gen + ' curGen=' + _speakGeneration);
             if (gen !== _speakGeneration) return;
+            clearNativeGuard();
             stopProgressUpdate();
 
             // ★ NativeTTS 失败自动降级到 Web Speech API
@@ -1379,73 +1396,64 @@
             setTimeout(function () { speechTime.textContent = '00:00 / 00:00'; speechTime.style.color = ''; }, 4000);
           });
 
-        // ★ 位置停滞判定（鸿蒙 speakDirect 假成功修复）
-        //   旧判据 `_lastPosMs < 0` 只认「从未收到位置」。但鸿蒙 speakDirect
-        //   假成功时 Java 仍每 50ms 推静止 posMs，_lastPosMs>=0 恒成立，
-        //   导致超时/重试/降级全部失效（界面在播、实际无声）。
-        //   新判据：位置在 5.5 秒内没有任何实际推进即视为「假出声」。
-        var POS_STALL_MS = 5500; // 停滞阈值，须小于下方停滞检查定时器(7000ms)留足触发余量
-        // ★ 首帧超时与「停滞」分开：从未收到位置只说明 Java 端还在初始化引擎或
-        //   synthesizeToFile 合成首块（Java initTts 轮询上限 15s + 首次合成 3-5s，
-        //   MIUI 等旧机更慢）。旧逻辑 7s 就 stop 重试，会把仍在初始化/合成的引擎
-        //   杀掉，且 stop 触发 ttsStateChanged('stopped') 把 state 置 idle，后续
-        //   重试/降级分支永远不成立（静默卡死在 idle）。这里改为 20s 兜底，期间
-        //   绝不主动 stop，让慢引擎有机会真正出声。
+        // ★ 位置推进守卫（周期检查，替代旧的一次性 7s/20s 定时器）
+        //   判据：
+        //   - 从未收到位置且距 speak 超过 FIRST_POS_TIMEOUT_MS → timeout（引擎初始化/首次合成慢，给足时间）
+        //   - 收到过位置但 POS_STALL_MS 内没有任何实际推进 → stall（假出声强信号）
+        //   周期复查保证首个位置晚到时也能在「位置停滞 5.5s 后」及时判定（约首帧+5.5s），
+        //   而不是跳过 7s 检查后干等到 20s。
+        var POS_STALL_MS = 5500;
         var FIRST_POS_TIMEOUT_MS = 20000;
+        var GUARD_TICK_MS = 500;
         function posStalled() {
           if (_lastPosMs < 0) return true;            // 从未收到位置
           if (!_lastPosAdvanceAt) return false;       // 刚收到首帧，给宽限
           return (Date.now() - _lastPosAdvanceAt) > POS_STALL_MS;
         }
-        // 4 秒停滞记警告（仅日志）
-        setTimeout(function() {
-          if (posStalled() && gen === _speakGeneration && state === 'playing') {
-            console.log('[CXSpeech] \u8b66\u544a: \u4f4d\u7f6f\u505c\u6ede\uff0c\u7b49\u5f85 Java \u54cd\u5e94...');
-          }
-        }, 4000);
-        // 7 秒检查：已收到位置但位置不再推进 = 鸿蒙 speakDirect「假成功」强信号 → 立即降级。
-        // 从未收到位置（合成/引擎启动尚未完成）不在此处打断，交给 20s 兜底。
-        setTimeout(function() {
-          if (gen !== _speakGeneration || state !== 'playing') return;
-          if (_lastPosMs < 0) {
-            console.log('[CXSpeech] \u9996\u5e27\u5c1a\u672a\u5230\u8fbe\uff0c\u7ee7\u7eed\u7b49\u5f85\u5f15\u64ce\u521d\u59cb\u5316/\u5408\u6210...');
-            return;
-          }
-          if (!posStalled()) return;
+        function failNativePlayback(reason) {
+          if (_nativeGuardDone) return;
+          _nativeGuardDone = true;
+          clearNativeGuard();
           _nativeTTSFailCount++;
           if (window.CXSpeech && window.CXSpeech._setDiag) {
-            window.CXSpeech._setDiag({ posStalled: true, nativeFailCount: _nativeTTSFailCount });
+            window.CXSpeech._setDiag({
+              posStalled: true,
+              nativeFailCount: _nativeTTSFailCount,
+              lastDegradeReason: reason,
+              lastStallDegrade: reason === 'stall'
+            });
           }
-          console.log('[CXSpeech] ★ 位置停滞（已收到位置但未推进），立即降级到 Web Speech API');
-          if (window.CXSpeech && window.CXSpeech._setDiag) {
-            window.CXSpeech._setDiag({ lastStallDegrade: true });
-          }
-          degradeToWebSpeech('stall');
-        }, 7000);
-        // 20 秒兜底：始终无进展（从未收到位置或一直停滞）→ 降级；无 Web Speech 兜底则明确报错复位
-        setTimeout(function() {
-          if (gen !== _speakGeneration || state !== 'playing' || !posStalled()) return;
-          _nativeTTSFailCount++;
-          if (window.CXSpeech && window.CXSpeech._setDiag) {
-            window.CXSpeech._setDiag({ posStalled: true, nativeFailCount: _nativeTTSFailCount });
-          }
-          console.log('[CXSpeech] ★ 启动超时（' + FIRST_POS_TIMEOUT_MS + 'ms 内无进展），失败计数 ' +
-            _nativeTTSFailCount + '/' + _NATIVE_FAIL_THRESHOLD);
+          console.log('[CXSpeech] ★ 原生播放 ' + (reason === 'stall'
+            ? '位置停滞（已收到位置但未推进）' : '启动超时（始终未收到播放位置）') +
+            '，失败计数 ' + _nativeTTSFailCount + '/' + _NATIVE_FAIL_THRESHOLD);
+          // 有 Web Speech 兜底 → 实测后降级；否则停止原生播放并给出对应提示，避免界面假播放
           if (_hasWebSpeechFallback && !useWebSpeech) {
-            degradeToWebSpeech('timeout');
+            degradeToWebSpeech(reason);
             return;
           }
-          // 无 Web Speech 兜底：停止原生播放并明确提示，避免界面假播放
           stopProgressUpdate();
           setState('idle');
           try { NativeTTS.stop(); } catch (e) {}
-          speechTime.textContent = '\u6717\u8bfb\u542f\u52a8\u8d85\u65f6\uff0c\u8bf7\u68c0\u67e5\u7cfb\u7edf\u201c\u6587\u5b57\u8f6c\u8bed\u97f3\u201d\u5f15\u64ce';
+          speechTime.textContent = reason === 'stall'
+            ? '语音引擎未正常出声（位置停滞），请在系统\u201c文字转语音\u201d更换引擎后重试'
+            : '朗读启动超时，请检查系统\u201c文字转语音\u201d引擎';
           speechTime.style.color = '#e53e3e';
           setTimeout(function () {
             speechTime.textContent = '00:00 / 00:00';
             speechTime.style.color = '';
           }, 5000);
-        }, FIRST_POS_TIMEOUT_MS);
+        }
+        _nativeGuardTimer = setInterval(function () {
+          if (gen !== _speakGeneration || state !== 'playing') {
+            clearNativeGuard();
+            return;
+          }
+          if (_lastPosMs < 0) {
+            if (Date.now() - _speakCallTime >= FIRST_POS_TIMEOUT_MS) failNativePlayback('timeout');
+            return;
+          }
+          if (posStalled()) failNativePlayback('stall');
+        }, GUARD_TICK_MS);
 
         // startTime 保持 0：进度条在 Java 端真正开始播放（首个 ttsPosition 到达）前
         // 停留在起始位置，避免合成延迟期间进度条先走再跳回的问题。
@@ -1540,6 +1548,7 @@
       function degradeToWebSpeech(reason) {
         var savedFullText = fullText;
         var savedSegMap = _segmentMap ? _segmentMap.slice() : [];
+        clearNativeGuard();
         stopProgressUpdate();
         nativeStopService(true);
         ++_speakGeneration;          // 使所有旧的 ttsPosition/timeout 回调失效
@@ -1547,7 +1556,7 @@
 
         probeWebSpeech(function(usable) {
           if (!usable) {
-            speechTime.textContent = '\u8bbe\u5907\u65e0\u53ef\u7528\u8bed\u97f3\u5f15\u64ce\uff0c\u8bf7\u5728\u7cfb\u7edf\u8bbe\u7f6e\u5b89\u88c5\u4e2d\u6587\u8bed\u97f3\u5305';
+            speechTime.textContent = '当前设备无可用朗读引擎，请在系统\u201c文字转语音\u201d更换 TTS 引擎并安装中文语音包';
             speechTime.style.color = '#e53e3e';
             setTimeout(function() {
               speechTime.textContent = '00:00 / 00:00';
@@ -1741,6 +1750,7 @@
       // -- safeCancel ---------------------------------------------------------
       window.CXSpeech = window.CXSpeech || {};
       window.CXSpeech.cancel = function () { resetState(); };
+      window.CXSpeech.restoreProgress = null; // 由下方 storageKey 块按当前页进度存储键重新绑定
 
       // -- 电池优化说明弹框 ---------------------------------------------------
       // 在跳转系统设置前向用户解释原因，避免突兀跳转。
@@ -2249,6 +2259,21 @@
           progressBar.value = String(_restoredPct);
           speechTime.textContent = formatTime((_restoredPct / 100) * totalDuration) + ' / ' + formatTime(totalDuration);
         }
+        // 翻页切到某天页后重新匹配该天自己的朗读记录：
+        // 仅当活动天与记录里的 day 一致时恢复进度条/高亮（_tryApplyRestore 内校验），
+        // 不参与晨读初始显示哪一天的决策。
+        window.CXSpeech.restoreProgress = function () {
+          if (!progressBar || !progressBar.isConnected) return;
+          var saved = null;
+          try {
+            var raw = localStorage.getItem(storageKey);
+            if (raw) saved = JSON.parse(raw);
+          } catch (e) { return; }
+          if (!saved || typeof saved.pct !== 'number' || saved.pct <= 0 || saved.pct >= 100) return;
+          _saved = saved;
+          _restoredDay = (typeof saved.day === 'number' && saved.day >= 0) ? saved.day : null;
+          _tryApplyRestore(0);
+        };
       }
 
       // -- 高亮滚动跟随：用户手动滚动打断，滑回高亮区自动恢复 ----------------------

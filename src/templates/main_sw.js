@@ -204,22 +204,19 @@ function legacyAppRedirectHTML() {
 }
 
 async function handleLegacyAppNavigation(request) {
-  // 在线：保持原有行为，由服务端 /app/ 兼容页负责跳回根入口
+  // 在线：保持原有行为，由服务端 /app/ 兼容页负责跳回根入口。
+  // 注意：导航请求的 redirect 是 manual，服务端 308 会得到 opaque redirect（status 0），
+  // 部分 WebKit 版本回传这种响应会导航失败；非 2xx/3xx 一律走下面的过渡页兜底。
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), CONFIG.TIMEOUT);
   try {
     const response = await fetch(request, { signal: controller.signal });
-    if (response && response.status < 500) return response;
+    if (response && response.type !== 'opaqueredirect' && response.status >= 200 && response.status < 400) return response;
   } catch (e) {
     // 离线/超时：走下方离线兜底
   } finally {
     clearTimeout(timeoutId);
   }
-  // 优先返回已缓存的 /app/ 兼容页
-  try {
-    const cached = await caches.match(request, { ignoreSearch: true });
-    if (cached) return cached;
-  } catch (e) {}
   return new Response(legacyAppRedirectHTML(), {
     status: 200,
     headers: { 'Content-Type': 'text/html; charset=utf-8' }

@@ -101,6 +101,14 @@ test('legacy /app/ navigation still uses the network when online', async () => {
   assert.equal(fetched, 1);
 });
 
+test('legacy /app/ navigation redirects to root when the server answers with an opaque redirect or an error page', async () => {
+  const opaque = startWorker({}, async () => ({ type: 'opaqueredirect', status: 0 }));
+  assert.match(await opaque('/app', 'navigate'), /location\.replace/);
+
+  const notFound = startWorker({}, async () => new Response('not found', { status: 404 }));
+  assert.match(await notFound('/app/index.html', 'navigate'), /url=\.\.\//);
+});
+
 test('legacy /app/ non-navigation requests are not intercepted', () => {
   const request = startWorker({}, async () => new Response('ok'));
   assert.equal(request.isIntercepted('/app/sw.js', 'no-cors'), false);

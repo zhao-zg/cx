@@ -25,6 +25,8 @@ NOTION_HEADERS = {
     'Notion-Version': '2022-06-28'
 }
 SIGNED_URL_ENDPOINT = "https://www.notion.so/api/v3/getSignedUrls"
+SIGNED_FILE_URLS_ENDPOINT = "https://www.notion.so/api/v3/getSignedFileUrls"
+NOTION_S3_BASE = "https://prod-files-secure.s3.us-west-2.amazonaws.com"
 DOWNLOAD_HEADERS = {
     'Content-Type': 'application/json',
     'Notion-Version': '2022-06-28'
@@ -56,6 +58,7 @@ DOWNLOAD_START_TIMEOUT_MS = 12000
 CLICK_TIMEOUT_MS = 5000
 NOTION_TOKEN = os.getenv('NOTION_TOKEN', 'v03%3AeyJhbGciOiJkaXIiLCJraWQiOiJwcm9kdWN0aW9uOnRva2VuLXYzOjIwMjQtMTEtMDciLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0..ST-Isd0_hRgIVz7FFliobA.gJdJhpEgvTHQWQlAsMENC6E1LAB46Y94LlziqE6Z6II-KTUv8X2ywrq_7hioHPSXzDFLGje9Uggd3jl5MfOUho8C8O8IiscKqogJJZQICwypZXQs3Yuev7J_5ta95u43Plfqsnp6NNaNKh2UeFNsO32ep3mCSOglmnSMb94yRaI6xhTnyRZq9V7RTPGrVaPNbpaIr3fRJtH3NQ5eFTyDgrg7hTBX6Lpcn5hv3R7ECan8SSn1ZSHRFoXNpxYNXKx56RWF-BxdpwAz0bITzdCBJJXn54AmbaQqP_YJh1i7sPFJIcGX_9Hq_cRDR74fbjKh3GKHO14ZpOQVE41WpwMMVhMt-HDvwJUwRadBYRTHdTE.4GPzA8xpek2Et5k0lTbQyFJdszLayX0L5pVKDlsRzVw')
 SIGNED_URL_CACHE: Dict[str, str] = {}
+SIGNED_FILE_URL_CACHE: Dict[str, str] = {}
 
 # ── 块类型常量（process_resource_page / scan_page_for_pdb 共用）─────────────
 # Notion API: header(h1), sub_header(h2), sub_sub_header(h3) — legacy
@@ -540,6 +543,8 @@ def process_collection_row(session: requests.Session, row: Dict[str, Any],
                 'title': filename,
                 'file_id': file_id,
                 'block_id': block_id,
+                'space_id': val.get('space_id'),
+                'source_filename': filename,
                 'url': build_attachment_url(file_id, block_id, filename)
             })
             return
@@ -644,6 +649,8 @@ def collect_file(block: Dict[str, Any], documents: Dict[str, List[Dict[str, Any]
             'title': filename,
             'file_id': file_id,
             'block_id': value.get('id'),
+            'space_id': value.get('space_id'),
+            'source_filename': extract_source_filename(value),
             'url': build_attachment_url(file_id, value.get('id'), filename)
         })
         return
@@ -681,6 +688,8 @@ def collect_file(block: Dict[str, Any], documents: Dict[str, List[Dict[str, Any]
         'title': filename,
         'file_id': file_id,
         'block_id': value.get('id'),
+        'space_id': value.get('space_id'),
+        'source_filename': extract_source_filename(value),
         'url': build_attachment_url(file_id, value.get('id'), filename)
     })
 
@@ -734,6 +743,17 @@ def extract_filename(value: Dict[str, Any]) -> Optional[str]:
             if len(parts) >= 3:
                 return parts[-1]
     return value.get('id')
+
+
+def extract_source_filename(value: Dict[str, Any]) -> Optional[str]:
+    """从 properties.source（attachment:<file_id>:<filename>）取原始文件名。"""
+    source_props = value.get('properties', {}).get('source', [])
+    for entry in source_props:
+        if entry and entry[0] and entry[0].startswith('attachment:'):
+            parts = entry[0].split(':', 2)
+            if len(parts) >= 3 and parts[2]:
+                return parts[2]
+    return None
 
 
 def get_file_id(value: Dict[str, Any]) -> Optional[str]:
@@ -1189,6 +1209,65 @@ def get_signed_download_url(session: requests.Session, file_id: str) -> Optional
     return signed_url
 
 
+def get_signed_file_download_url(session: requests.Session, file_id: Optional[str],
+                                 block_id: Optional[str], space_id: Optional[str],
+                                 source_filename: Optional[str]) -> Optional[str]:
+    """通过 getSignedFileUrls 换取附件直链（不依赖 Playwright 点击卡片）。
+
+    Notion 新版附件块 properties.source 为 attachment:<file_id>:<filename>，
+    规范 URL 形如 prod-files-secure.s3.../<space_id>/<file_id>/<filename>，
+    再以块 id 作为 permissionRecord 签名，返回 file.notion.so 临时直链。
+    """
+    if not (file_id and block_id and space_id and source_filename):
+        return None
+    if block_id in SIGNED_FILE_URL_CACHE:
+        return SIGNED_FILE_URL_CACHE[block_id]
+    file_url = f"{NOTION_S3_BASE}/{space_id}/{file_id}/{quote(source_filename)}"
+    payload = {'urls': [{'url': file_url, 'permissionRecord': {'id': block_id, 'table': 'block'}}]}
+    try:
+        response = session.post(SIGNED_FILE_URLS_ENDPOINT, json=payload, timeout=20)
+    except Exception:
+        return None
+    if response.status_code != 200:
+        return None
+    signed_urls = response.json().get('signedUrls') or []
+    if not signed_urls:
+        return None
+    SIGNED_FILE_URL_CACHE[block_id] = signed_urls[0]
+    return signed_urls[0]
+
+
+def try_download_via_signed_url(session: requests.Session, doc: Dict[str, Any],
+                                temp_path: Path, target_path: Path) -> bool:
+    """优先用签名直链下载到临时文件并移动到目标路径；失败返回 False 交由点击兜底。"""
+    signed_url = get_signed_file_download_url(
+        session, doc.get('file_id'), doc.get('block_id'),
+        doc.get('space_id'), doc.get('source_filename'))
+    if not signed_url:
+        return False
+    try:
+        response = session.get(signed_url, timeout=120, stream=True)
+        if response.status_code != 200:
+            return False
+        temp_path.parent.mkdir(parents=True, exist_ok=True)
+        size = 0
+        with open(temp_path, 'wb') as fh:
+            for chunk in response.iter_content(chunk_size=256 * 1024):
+                if chunk:
+                    fh.write(chunk)
+                    size += len(chunk)
+        if size == 0:
+            temp_path.unlink(missing_ok=True)
+            return False
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(temp_path), str(target_path))
+        return True
+    except Exception:
+        if temp_path.exists():
+            temp_path.unlink()
+        return False
+
+
 def download_documents(session: requests.Session, documents: Dict[str, List[Dict[str, Any]]], folder_name: str, training_id: str, resource_id: str) -> List[Dict[str, Any]]:
     """Collect all documents for Playwright download (skip requests to avoid 404)."""
     all_docs: List[Dict[str, Any]] = []
@@ -1236,7 +1315,9 @@ def download_documents(session: requests.Session, documents: Dict[str, List[Dict
                 'original_filename': doc['filename'],
                 'training_id': training_id,
                 'resource_id': resource_id,
-                'block_id': doc.get('block_id')
+                'block_id': doc.get('block_id'),
+                'space_id': doc.get('space_id'),
+                'source_filename': doc.get('source_filename') or doc.get('filename'),
             })
     
     # 统计各类型数量
@@ -1668,7 +1749,8 @@ def _page_interactive(page) -> bool:
     偶尔被判定为低性能客户端（PageLoader: loserAborted）只给 SSR 版。
     """
     try:
-        return page.evaluate('document.querySelectorAll("button").length') > 0
+        # Notion 新版按钮为 div[role=button]，并非原生 <button>
+        return page.evaluate('document.querySelectorAll("button, [role=button]").length') > 0
     except Exception:
         return False
 
@@ -1694,18 +1776,21 @@ def wait_for_interactive_page(page, timeout_s: int = INTERACTIVE_WAIT_TIMEOUT_S)
 def expand_collapsed_toggles(page) -> None:
     """展开所有折叠标题（toggle heading）：折叠内容不在 DOM 中，
     文件卡片按钮找不到（2026-06 起资源 zip 挂折叠标题下）。
-    按钮展开后 accessible name 变 Close，不会重复点。
+    兼容中英文界面（Open / 打开）；按钮展开后名称变为 Close / 关闭。
     """
-    try:
-        opens = page.get_by_role('button', name='Open')
-        for i in range(opens.count()):
-            try:
-                opens.nth(i).click(timeout=3000)
+    open_buttons = re.compile(r'^(Open|打开)$')
+    for _ in range(100):
+        clicked = False
+        try:
+            opens = page.get_by_role('button', name=open_buttons)
+            if opens.count() > 0:
+                opens.first.click(timeout=3000)
                 time.sleep(0.2)
-            except Exception:
-                continue
-    except Exception:
-        pass
+                clicked = True
+        except Exception:
+            clicked = False
+        if not clicked:
+            break
 
 
 def scroll_full_page(page) -> None:
@@ -1760,6 +1845,7 @@ def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
     print(f"开始使用 Playwright 下载 {len(all_docs)} 个文档...")
     total_success = 0
     total_failed = 0
+    session = create_session()
     
     # 按 resource_id 分组文档
     from collections import defaultdict
@@ -1856,31 +1942,35 @@ def playwright_downloads(all_docs: List[Dict[str, Any]]) -> None:
                     print(f"  准备下载: {original_filename}")
                     downloaded = False
 
-                    # 唯一有效策略：点击文件卡片触发下载。
-                    # （旧 attachment URL / getSignedUrls 端点已下线（404）；
-                    #   file.notion.com 签名 URL 由页面 JS 生成，无法脱离
-                    #   水合页面构造。）
-                    dl = click_file_download(page, original_filename)
-                    if dl is None:
-                        # 重试一次：等待水合/展开/滚动后再点（渐进渲染下
-                        # 首次点击可能早于卡片渲染完成）
-                        wait_for_interactive_page(page, timeout_s=10)
-                        expand_collapsed_toggles(page)
-                        scroll_full_page(page)
-                        dl = click_file_download(page, original_filename)
-                    if dl is not None:
-                        dl.save_as(temp_path)
-                        shutil.move(str(temp_path), str(target_path))
-                        print(f"  [OK] 点击下载成功：{target_path}")
+                    # 优先签名直链（不依赖页面水合/点击卡片，CI 中最稳）
+                    if try_download_via_signed_url(session, doc, temp_path, target_path):
+                        print(f"  [OK] 签名直链下载成功：{target_path}")
                         process_downloaded_file(target_path, doc['doc_type'])
                         total_success += 1
                         downloaded = True
+                    else:
+                        # 兜底：点击文件卡片触发下载。
+                        dl = click_file_download(page, original_filename)
+                        if dl is None:
+                            # 重试一次：等待水合/展开/滚动后再点（渐进渲染下
+                            # 首次点击可能早于卡片渲染完成）
+                            wait_for_interactive_page(page, timeout_s=10)
+                            expand_collapsed_toggles(page)
+                            scroll_full_page(page)
+                            dl = click_file_download(page, original_filename)
+                        if dl is not None:
+                            dl.save_as(temp_path)
+                            shutil.move(str(temp_path), str(target_path))
+                            print(f"  [OK] 点击下载成功：{target_path}")
+                            process_downloaded_file(target_path, doc['doc_type'])
+                            total_success += 1
+                            downloaded = True
 
                     if not downloaded:
                         total_failed += 1
                         print(f"  [FAIL] 点击下载失败: {original_filename}")
                         print(f"         （页面未水合为交互版，或元素未渲染。")
-                        print(f"          Notion 旧附件端点已下线，无 requests 兜底路径。）")
+                        print(f"          签名直链与点击兜底均失败。）")
 
                 except Exception as e:
                     print(f"  下载失败 {filename}: {e}")

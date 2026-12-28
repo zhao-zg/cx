@@ -411,7 +411,10 @@ public class NativeTTSPlugin extends Plugin {
         } catch (Exception ignored) {}
 
         // 当前降级状态（Java 侧）：是否已切到 speak() 直读模式
+        // （静态保留最近一次结果：超时 stop 后 Service 已销毁也能正确上报，避免误显示「直读模式 否」）
         result.put("isSpeakDirect", TTSForegroundService.isSpeakDirectMode());
+        // 直读模式是否真正收到过引擎 onStart（false = 引擎接受 speak() 但未开始朗读，即假成功）
+        result.put("directStarted", TTSForegroundService.isDirectSpeakStarted());
         // 鸿蒙设备合成失败上限（1=鸿蒙更快降级）
         result.put("harmonyInfo", TTSForegroundService.getHarmonyInfo());
 

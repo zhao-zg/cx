@@ -182,6 +182,29 @@ public class TTSForegroundService extends Service {
     private volatile boolean    directChunkStarted    = false;  // speak 模式当前 chunk 是否已收到 onStart
     private volatile long       directChunkStartWallMs = 0;     // speak 模式当前 chunk 开始播放的墙钟时间戳
 
+    // ── 单块失败重试（禁止静默跳过整块）──────────────────────────────────────
+    // 合成/直读失败时先重试当前块；仅重试耗尽后才切直读降级或明确报错，
+    // 不再用 onChunkPlaybackComplete() 直接推进（那会整块漏读）。
+    private static final int MAX_CHUNK_RETRIES = 2; // 每块额外重试次数
+    private volatile int synthRetryIdx = -1;
+    private volatile int synthRetryCount = 0;
+    private volatile int directRetryIdx = -1;
+    private volatile int directRetryCount = 0;
+    private volatile int directAttemptSeq = 0;
+    private volatile String activeDirectUid = null;
+
+    // ── 播放看门狗（假出声修复）──────────────────────────────────────────────
+    // 直读 speak() 被引擎接受但既不 onStart 也不 onDone（假成功）：等待
+    // DIRECT_START_TIMEOUT_MS 后回传错误，让 JS 立刻拿到明确失败原因，而不用拖到 JS 侧 20s 超时。
+    private static final long DIRECT_START_TIMEOUT_MS = 7000;
+    // synthesizeToFile → MediaPlayer.start() 后位置长期停在 0：音频并未真正播放。
+    private static final long MEDIA_START_TIMEOUT_MS = 4000;
+    // 最近一次 speak 的播放方式（静态、跨 Service 销毁保留）：诊断 checkEngine 读取。
+    // 旧实现只读运行中实例，超时 stop 后 Service 已销毁 → 诊断误报「直读模式 否」。
+    private static volatile boolean sLastSpeakDirect   = false;
+    private static volatile boolean sLastDirectStarted = false;
+    private volatile int        playToken = 0;   // 每次启动/恢复 MediaPlayer 递增，作废旧的停滞看门狗
+
     // ── HarmonyOS / Huawei device detection ─────────────────────────────────
     private static volatile Boolean sIsHarmonyDevice = null;   // 缓存检测结果（null=未检测）
 
@@ -229,12 +252,21 @@ public class TTSForegroundService extends Service {
         } catch (Exception ignored) { return null; }
     }
 
-    /** 是否已切到 speak() 直读降级模式（当前会话）。 */
+    /** 是否已切到 speak() 直读降级模式（当前或最近一次会话）。 */
     public static boolean isSpeakDirectMode() {
         try {
             TTSForegroundService inst = getInstance();
-            return inst != null && inst.useSpeakDirect;
-        } catch (Exception ignored) { return false; }
+            return inst != null ? inst.useSpeakDirect : sLastSpeakDirect;
+        } catch (Exception ignored) { return sLastSpeakDirect; }
+    }
+
+    /** 本次直读是否真正收到过引擎 onStart（false = 引擎接受 speak() 但未开始朗读）。 */
+    public static boolean isDirectSpeakStarted() {
+        try {
+            TTSForegroundService inst = getInstance();
+            if (inst != null && inst.useSpeakDirect) return inst.directChunkStarted;
+        } catch (Exception ignored) {}
+        return sLastDirectStarted;
     }
 
     /** 鸿蒙诊断信息：是否鸿蒙 + 合成失败上限（供 checkEngine 汇总）。 */
@@ -475,158 +507,283 @@ public class TTSForegroundService extends Service {
         return new UtteranceProgressListener() {
             @Override
             public void onStart(String utteranceId) {
-                if (useSpeakDirect) {
-                    directChunkStarted = true;
-                    directChunkStartWallMs = System.currentTimeMillis();
-                    // speak() 模式：音频开始播放，启动位置广播
-                    mainHandler.post(() -> {
-                        if (!isStopped && !isPaused) {
-                            startPositionBroadcast();
-                            updatePlaybackState(true);
-                        }
-                    });
-                }
+                if (!isDirectUid(utteranceId)) return;
+                if (!utteranceId.equals(activeDirectUid)) return;
+                if (parseGen(utteranceId) != speakGen || parseChunk(utteranceId) != chunkIndex) return;
+                if (isStopped || isPaused) return;
+                directChunkStarted = true;
+                sLastDirectStarted = true;
+                directChunkStartWallMs = System.currentTimeMillis();
+                // speak() 模式：音频开始播放，启动位置广播
+                mainHandler.post(() -> {
+                    if (!isStopped && !isPaused) {
+                        startPositionBroadcast();
+                        updatePlaybackState(true);
+                    }
+                });
             }
 
             @Override
             public void onDone(String utteranceId) {
-                if (useSpeakDirect) {
-                    // ── speak() 直接播放模式：onDone = 音频播放完毕 ─────────
+                if (isDirectUid(utteranceId)) {
+                    // ── speak() 直读模式：onDone = 本节音频播放完毕 ──
+                    if (!utteranceId.equals(activeDirectUid)) return; // 旧尝试/旧 gen 回调作废
+                    activeDirectUid = null;
                     int gen = parseGen(utteranceId);
-                    if (gen != speakGen || isStopped || isPaused) return;
-                    final int capturedGen = gen;
+                    int chunk = parseChunk(utteranceId);
+                    if (gen != speakGen || chunk != chunkIndex || isStopped || isPaused) return;
                     mainHandler.post(() -> {
-                        if (speakGen != capturedGen || isStopped || isPaused) return;
-                        onDirectSpeakChunkDone(capturedGen);
+                        if (speakGen != gen || isStopped || isPaused || chunkIndex != chunk) return;
+                        onDirectSpeakChunkDone(gen);
                     });
-                } else {
-                    // ── synthesizeToFile 模式：onDone = 文件写入完毕 ────────
-                    int gen = parseGen(utteranceId);
-                    int chunkOfUid = parseChunk(utteranceId);
-                    File tempFile = new File(getCacheDir(), "tts_" + utteranceId + ".wav");
-
-                    // ★ WAV 文件大小验证：华为/鸿蒙设备 TTS 引擎可能返回 SUCCESS
-                    //   但写入 0 字节或仅有 WAV header(44 bytes) 的无效文件。
-                    //   在 onDone 中提前检测，避免空文件进入 startMediaPlayer 触发无效重试循环。
-                    long fileSize = tempFile.length();
-                    final boolean fileValid = (fileSize > 44); // WAV header = 44 bytes，有效文件必须大于此值
-                    if (!fileValid) {
-                        android.util.Log.w("TTSFgSvc", "onDone: WAV file INVALID (size=" + fileSize
-                                + ") for chunk " + chunkOfUid + " — treating as synth failure");
-                        emitLog("onDone: WAV invalid size=" + fileSize + " chunk" + chunkOfUid);
-                        // 删除无效文件
-                        deleteTempFile(tempFile);
-                        // 计入合成失败
-                        synthFailureCount++;
-                        if (synthFailureCount >= getMaxSynthFailures()) {
-                            // ★ 连续失败达到阈值：切换到 speak() 直接播放降级模式
-                            useSpeakDirect = true;
-                            synthFailureCount = 0;
-                            synthForChunk = -1;
-                            android.util.Log.w("TTSFgSvc", "onDone: empty WAV triggered useSpeakDirect fallback"
-                                    + " (harmony=" + isHarmonyDevice() + ")");
-                            emitLog("empty WAV → useSpeakDirect fallback");
-                            final int g = gen;
-                            mainHandler.post(() -> {
-                                if (speakGen != g || isStopped || isPaused) return;
-                                playDirectSpeakChunk();
-                            });
-                        } else {
-                            // 未达阈值：跳过此 chunk，继续下一个
-                            synthForChunk = -1;
-                            final int g = gen;
-                            mainHandler.post(() -> {
-                                if (speakGen != g || isStopped) return;
-                                onChunkPlaybackComplete(g);
-                            });
-                        }
-                        return;
-                    }
-                    // 文件有效，重置失败计数
-                    synthFailureCount = 0;
-
-                    final boolean wasPreSynth = isPreSynthesis; // 捕获当前值，防止跨线程竞态
-                    if (gen != speakGen || (isStopped && !wasPreSynth) || isPaused) {
-                        // 守卫触发：该合成结果已过期。
-                        // ★ 不删除可能是有效预合成的文件：
-                        //   handleSpeak 可能在 onDone 之前运行，设 isPreSynthesis=false，
-                        //   但文件仍是 handleSpeak 的 playChunkOnly 需要的有效预合成文件。
-                        //   预合成文件的 gen 始终 == speakGen - 1（handlePreSpeak 在 handleSpeak 前一级）。
-                        //   旧文件由 handleSpeak 的 cleanStaleTempFiles 统一清理。
-                        if (chunkOfUid == 0 && gen == speakGen - 1) {
-                            android.util.Log.i("TTSFgSvc", "onDone: keeping pre-synth file " + tempFile.getName());
-                            emitLog("onDone: keeping pre-synth " + tempFile.getName());
-                        } else {
-                            deleteTempFile(tempFile);
-                        }
-                        return;
-                    }
-
-                    final int capturedGen = gen;
-                    final File capturedFile = tempFile;
-                    long _synthMs = System.currentTimeMillis() - synthStartTimeMs;
-                    android.util.Log.i("TTSFgSvc", "onDone: synth chunk " + chunkOfUid + " took " + _synthMs + "ms");
-                    emitLog("synth chunk" + chunkOfUid + "=" + _synthMs + "ms");
-                    mainHandler.post(() -> {
-                        long _postMs = System.currentTimeMillis();
-                        if (wasPreSynth) {
-                            // 预合成完成：文件已写入缓存目录，不启动播放，等待 handleSpeak 复用
-                            // ★ 重置 synthForChunk：使 handleSpeak 能区分"合成已完成"与"合成进行中"
-                            synthForChunk = -1;
-                            android.util.Log.i("TTSFgSvc", "pre-synth chunk " + chunkOfUid + " ready (" + _synthMs + "ms)");
-                            emitLog("pre-synth chunk" + chunkOfUid + " ready (" + _synthMs + "ms)");
-                            return;
-                        }
-                        if (speakGen != capturedGen || isStopped || isPaused) {
-                            deleteTempFile(capturedFile);
-                            return;
-                        }
-                        if (chunkOfUid == chunkIndex) {
-                            // 当前正等待合成的 chunk → 立即开始播放
-                            android.util.Log.i("TTSFgSvc", "onDone→startMediaPlayer: synthMs=" + _synthMs
-                                    + ", postWaitMs=" + (System.currentTimeMillis() - _postMs));
-                            emitLog("onDone→play: synth=" + _synthMs + "ms, postWait=" + (System.currentTimeMillis() - _postMs) + "ms");
-                            startMediaPlayer(capturedFile, capturedGen);
-                        } else if (chunkOfUid == chunkIndex + 1) {
-                            // N+1 预生成完成 → 存储，等当前 chunk 播完后零间隙衔接
-                            deleteTempFile(nextTempFile); // 清理上一轮可能残留的旧预生成文件
-                            nextTempFile = capturedFile;
-                        } else {
-                            // 意外的 uid（不应发生），清理文件
-                            deleteTempFile(capturedFile);
-                        }
-                    });
+                    return;
                 }
+                // ── synthesizeToFile 模式：onDone = 文件写入完毕 ──
+                int gen = parseGen(utteranceId);
+                int chunkOfUid = parseChunk(utteranceId);
+                File tempFile = new File(getCacheDir(), "tts_" + utteranceId + ".wav");
+                // 已切到直读降级：忽略在途合成回调（否则会被误当成直读块完成而跳块）
+                if (useSpeakDirect) {
+                    deleteTempFile(tempFile);
+                    return;
+                }
+                final boolean wasPreSynth = isPreSynthesis;
+                // 过期 generation/已停止（非预合成）/暂停：作废本次合成结果
+                if (gen != speakGen || (isStopped && !wasPreSynth) || isPaused) {
+                    // ★ 不删除可能是有效预合成的文件：
+                    //   handleSpeak 可能在 onDone 之前运行，设 isPreSynthesis=false，
+                    //   但文件仍是 handleSpeak 的 playChunkOnly 需要的有效预合成文件。
+                    if (chunkOfUid == 0 && gen == speakGen - 1) {
+                        android.util.Log.i("TTSFgSvc", "onDone: keeping pre-synth file " + tempFile.getName());
+                        emitLog("onDone: keeping pre-synth " + tempFile.getName());
+                    } else {
+                        deleteTempFile(tempFile);
+                    }
+                    return;
+                }
+                // ★ WAV 文件大小验证：空文件/仅 WAV header 视为合成失败，重试本块而非跳过
+                long fileSize = tempFile.length();
+                if (fileSize <= 44) {
+                    android.util.Log.w("TTSFgSvc", "onDone: WAV file INVALID (size=" + fileSize
+                            + ") for chunk " + chunkOfUid + " — treating as synth failure");
+                    emitLog("onDone: WAV invalid size=" + fileSize + " chunk" + chunkOfUid);
+                    deleteTempFile(tempFile);
+                    synthFailureCount++;
+                    handleSynthChunkFailure(chunkOfUid, gen, "empty WAV size=" + fileSize);
+                    return;
+                }
+                // 文件有效，重置连续失败计数与块重试计数
+                synthFailureCount = 0;
+                resetSynthRetryIf(chunkOfUid);
+
+                final int capturedGen = gen;
+                final File capturedFile = tempFile;
+                long _synthMs = System.currentTimeMillis() - synthStartTimeMs;
+                android.util.Log.i("TTSFgSvc", "onDone: synth chunk " + chunkOfUid + " took " + _synthMs + "ms");
+                emitLog("synth chunk" + chunkOfUid + "=" + _synthMs + "ms");
+                mainHandler.post(() -> {
+                    long _postMs = System.currentTimeMillis();
+                    if (wasPreSynth) {
+                        // 预合成完成：文件已写入缓存目录，不启动播放，等待 handleSpeak 复用
+                        synthForChunk = -1;
+                        android.util.Log.i("TTSFgSvc", "pre-synth chunk " + chunkOfUid + " ready (" + _synthMs + "ms)");
+                        emitLog("pre-synth chunk" + chunkOfUid + " ready (" + _synthMs + "ms)");
+                        return;
+                    }
+                    if (speakGen != capturedGen || isStopped || isPaused) {
+                        deleteTempFile(capturedFile);
+                        return;
+                    }
+                    if (chunkOfUid == chunkIndex) {
+                        android.util.Log.i("TTSFgSvc", "onDone→startMediaPlayer: synthMs=" + _synthMs
+                                + ", postWaitMs=" + (System.currentTimeMillis() - _postMs));
+                        emitLog("onDone→play: synth=" + _synthMs + "ms, postWait=" + (System.currentTimeMillis() - _postMs) + "ms");
+                        startMediaPlayer(capturedFile, capturedGen);
+                    } else if (chunkOfUid == chunkIndex + 1) {
+                        deleteTempFile(nextTempFile);
+                        nextTempFile = capturedFile;
+                    } else {
+                        deleteTempFile(capturedFile);
+                    }
+                });
             }
 
             @Override
             @SuppressWarnings("deprecation")
             public void onError(String utteranceId) {
-                if (useSpeakDirect) {
-                    // speak() 模式：朗读出错，跳过当前 chunk 继续
+                if (isDirectUid(utteranceId)) {
+                    // speak() 直读模式：丢弃引擎报错并重试当前块（不静默跳过）
+                    if (!utteranceId.equals(activeDirectUid)) return; // 旧尝试/旧 gen 回调作废
+                    activeDirectUid = null;
                     int gen = parseGen(utteranceId);
-                    if (gen != speakGen || isStopped || isPaused) return;
-                    final int capturedGen = gen;
-                    mainHandler.post(() -> {
-                        if (speakGen != capturedGen || isStopped || isPaused) return;
-                        onDirectSpeakChunkDone(capturedGen); // 当作完成，跳到下一个
-                    });
-                } else {
-                    // synthesizeToFile 模式：合成失败，清理文件并跳过
-                    int gen = parseGen(utteranceId);
-                    int chunkOfUid = parseChunk(utteranceId);
-                    File tempFile = new File(getCacheDir(), "tts_" + utteranceId + ".wav");
-                    deleteTempFile(tempFile); // 合成失败，文件可能不完整
-                    if (gen != speakGen || isStopped || isPaused) return;
-                    if (chunkOfUid != chunkIndex) return; // 只处理当前 chunk 的错误
-                    final int capturedGen = gen;
-                    mainHandler.post(() -> {
-                        if (speakGen != capturedGen || isStopped || isPaused) return;
-                        onChunkPlaybackComplete(capturedGen);
-                    });
+                    int chunk = parseChunk(utteranceId);
+                    if (gen != speakGen || chunk != chunkIndex || isStopped || isPaused) return;
+                    handleDirectChunkFailure(gen);
+                    return;
                 }
+                // synthesizeToFile 模式：合成失败，清理文件并重试本块（当前块或预合成下一块）
+                int gen = parseGen(utteranceId);
+                int chunkOfUid = parseChunk(utteranceId);
+                File tempFile = new File(getCacheDir(), "tts_" + utteranceId + ".wav");
+                deleteTempFile(tempFile); // 合成失败，文件可能不完整
+                if (gen != speakGen) return;
+                if (useSpeakDirect) return; // 已切直读，忽略在途合成错误回调
+                final boolean wasPreSynthOnError = isPreSynthesis;
+                if (isPaused || (isStopped && !wasPreSynthOnError)) return;
+                if (chunkOfUid != chunkIndex && chunkOfUid != chunkIndex + 1 && !wasPreSynthOnError) return;
+                handleSynthChunkFailure(chunkOfUid, gen, "onError");
             }
         };
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Chunk failure retry / mode switch
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /** 直读 utteranceId 以 "d" 开头（合成块为 "g"），用于隔离两种模式的回调。 */
+    private static boolean isDirectUid(String uid) {
+        return uid != null && uid.length() >= 3 && uid.charAt(0) == 'd';
+    }
+
+    /** 仅当失败块正是当前重试跟踪块时清零，避免旧块清除新块计数。 */
+    private void resetSynthRetryIf(final int idx) {
+        if (ttsHandler != null && Looper.myLooper() != ttsHandler.getLooper()) {
+            // 统一回到 ttsHandler 线程修改重试状态，避免与失败处理任务竞态
+            ttsHandler.post(() -> resetSynthRetryIfOnHandler(idx));
+            return;
+        }
+        resetSynthRetryIfOnHandler(idx);
+    }
+
+    private void resetSynthRetryIfOnHandler(int idx) {
+        if (synthRetryIdx == idx) {
+            synthRetryIdx = -1;
+            synthRetryCount = 0;
+        }
+    }
+
+    /**
+     * 合成失败统一入口：按块重试（最多 MAX_CHUNK_RETRIES 轮），
+     * 重试耗尽后：
+     *   - 当前块 → 切到 speak() 直读降级继续同一块；
+     *   - 预合成下一块 → 清干净让当前块播完后自然重新合成；
+     *   - 预合成模式 → 放弃，等 handleSpeak 正常播放时重新合成。
+     * 任何路径都不再调用 onChunkPlaybackComplete() 跳过整块。
+     */
+    private void handleSynthChunkFailure(final int idx, final int gen, final String reason) {
+        if (ttsHandler == null) return;
+        Runnable task = () -> {
+            if (speakGen != gen) return; // 旧 generation 任务不得改动新会话状态
+            if (isPaused || (isStopped && !isPreSynthesis)) {
+                if (synthForChunk == idx) synthForChunk = -1;
+                return;
+            }
+            if (synthRetryIdx != idx) {
+                synthRetryIdx = idx;
+                synthRetryCount = 0;
+            }
+            synthRetryCount++;
+            final int attempt = synthRetryCount;
+            if (attempt <= MAX_CHUNK_RETRIES) {
+                android.util.Log.w("TTSFgSvc", "synth chunk " + idx + " failed (" + reason
+                        + "), retry " + attempt + "/" + MAX_CHUNK_RETRIES);
+                emitLog("synth chunk" + idx + " fail(" + reason + "), retry "
+                        + attempt + "/" + MAX_CHUNK_RETRIES);
+                synthForChunk = idx;
+                ttsHandler.postDelayed(() -> {
+                    if (speakGen != gen) return;
+                    if (isPaused || (isStopped && !isPreSynthesis)) {
+                        if (synthForChunk == idx) synthForChunk = -1;
+                        return;
+                    }
+                    synthForChunk = idx;
+                    doSynthesizeChunk(idx);
+                }, 150L * attempt);
+                return;
+            }
+            // 重试耗尽
+            synthRetryIdx = -1;
+            synthRetryCount = 0;
+            synthForChunk = -1;
+            emitLog("synth chunk" + idx + " failed after retries (" + reason + ")");
+            if (isPreSynthesis) {
+                emitLog("pre-synth retries exhausted");
+                return;
+            }
+            if (idx == chunkIndex) {
+                // 当前块失败：切直读模式继续读同一块，不丢内容
+                mainHandler.post(() -> switchToDirectSpeak(gen));
+            } else {
+                // 预合成下一块失败：清掉残留，当前块播完后 playChunkOnly 会以新计数重新合成
+                deleteTempFile(nextTempFile);
+                nextTempFile = null;
+                emitLog("prefetch chunk" + idx + " failed after retries; will resynthesize later");
+            }
+        };
+        if (Looper.myLooper() == ttsHandler.getLooper()) task.run();
+        else ttsHandler.post(task);
+    }
+
+    /** 切换到 speak() 直读降级并从当前 chunk 继续（必须在主线程调用）。 */
+    private void switchToDirectSpeak(final int gen) {
+        if (speakGen != gen || isStopped || isPaused) return;
+        if (useSpeakDirect) return;
+        useSpeakDirect = true;
+        sLastSpeakDirect = true;
+        sLastDirectStarted = false;
+        synthFailureCount = 0;
+        synthForChunk = -1;
+        synthRetryIdx = -1;
+        synthRetryCount = 0;
+        directRetryIdx = -1;
+        directRetryCount = 0;
+        activeDirectUid = null;
+        // 直读进度按已完成块累计；切换前已播完的块要计入，避免 charsDone 跳回 0
+        int doneChars = 0;
+        for (int i = 0; i < chunkIndex && i < chunks.size(); i++) doneChars += chunks.get(i).length();
+        directSpeakCharsDone = doneChars;
+        emitLog("switch to speak() direct mode: synthesizeToFile failed after retries");
+        stopPositionBroadcast();
+        releaseMediaPlayer();
+        deleteTempFile(nextTempFile);
+        nextTempFile = null;
+        ttsHandler.post(() -> {
+            if (speakGen != gen || isStopped || isPaused) return;
+            playDirectSpeakChunk();
+        });
+    }
+
+    /** 直读模式当前块失败：重试同一块，重试耗尽才回报错误（不静默跳块）。 */
+    private void handleDirectChunkFailure(final int gen) {
+        if (mainHandler == null) return;
+        Runnable task = () -> {
+            if (speakGen != gen || isStopped || isPaused || !useSpeakDirect) return;
+            if (directRetryIdx != chunkIndex) {
+                directRetryIdx = chunkIndex;
+                directRetryCount = 0;
+            }
+            directRetryCount++;
+            final int attempt = directRetryCount;
+            if (attempt <= MAX_CHUNK_RETRIES) {
+                emitLog("direct chunk" + chunkIndex + " error, retry "
+                        + attempt + "/" + MAX_CHUNK_RETRIES);
+                final int retryChunk = chunkIndex;
+                ttsHandler.postDelayed(() -> {
+                    if (speakGen != gen || isStopped || isPaused || !useSpeakDirect) return;
+                    if (chunkIndex != retryChunk) return;
+                    playDirectSpeakChunk();
+                }, 200L * attempt);
+                return;
+            }
+            directRetryIdx = -1;
+            directRetryCount = 0;
+            activeDirectUid = null;
+            emitLog("direct chunk" + chunkIndex + " failed after retries → error");
+            notifyError("语音朗读连续出错（第" + (chunkIndex + 1)
+                    + "段），请更换系统“文字转语音”引擎后重试");
+        };
+        if (Looper.myLooper() == mainHandler.getLooper()) task.run();
+        else mainHandler.post(task);
     }
 
     @Override
@@ -777,11 +934,18 @@ public class TTSForegroundService extends Service {
         if (mediaSession != null) mediaSession.setActive(true);
         // 重置播放模式和失败计数（每次新 speak 从 synthesizeToFile 开始尝试）
         useSpeakDirect = false;
+        sLastSpeakDirect = false;
+        sLastDirectStarted = false;
         synthFailureCount = 0;
         directSpeakCharsDone = 0;
         directChunkStarted = false;
         directChunkStartWallMs = 0;
         synthForChunk = -1;
+        synthRetryIdx = -1;
+        synthRetryCount = 0;
+        directRetryIdx = -1;
+        directRetryCount = 0;
+        activeDirectUid = null;
         // ★ 不释放 MediaPlayer 原生资源：startMediaPlayer() 会复用现有实例（reset），
         //   避免 release()+new() 的开销（~30-50ms）。仅 stop 当前播放。
         {
@@ -956,6 +1120,11 @@ public class TTSForegroundService extends Service {
         useSpeakDirect = false;
         synthFailureCount = 0;
         synthForChunk = -1;
+        synthRetryIdx = -1;
+        synthRetryCount = 0;
+        directRetryIdx = -1;
+        directRetryCount = 0;
+        activeDirectUid = null;
 
         if (ttsReady) {
             // ★ stop 和 synthesize 必须在 ttsHandler 线程上顺序执行：
@@ -1024,6 +1193,11 @@ public class TTSForegroundService extends Service {
         cancelPendingStop();
         stopPositionBroadcast();
         synthForChunk = -1;
+        synthRetryIdx = -1;
+        synthRetryCount = 0;
+        directRetryIdx = -1;
+        directRetryCount = 0;
+        activeDirectUid = null;
         releaseMediaPlayer();
         if (useSpeakDirect) {
             // speak 模式：音频由引擎直接播放，tts.stop() 立即停止。
@@ -1085,6 +1259,9 @@ public class TTSForegroundService extends Service {
         //   保持 speakGen 不变可保留 MediaPlayer OnCompletionListener 的有效性，
         //   修复暂停恢复后只能播放一个 chunk（~200字符）就停止的 bug。
         synthForChunk = -1; // 合成已取消
+        synthRetryIdx = -1;
+        synthRetryCount = 0;
+        activeDirectUid = null;
         stopPositionBroadcast();
 
         // ★ tts.stop() 必须在 ttsHandler 线程调用，主线程调用会导致
@@ -1130,6 +1307,11 @@ public class TTSForegroundService extends Service {
             speakGen++;
             isPreSynthesis = false;
             synthForChunk = -1;
+            synthRetryIdx = -1;
+            synthRetryCount = 0;
+            directRetryIdx = -1;
+            directRetryCount = 0;
+            activeDirectUid = null;
             // ★ 激活 MediaSession：播放开始时才在锁屏显示媒体控件
             if (mediaSession != null) mediaSession.setActive(true);
             if (!requestAudioFocus()) {
@@ -1161,7 +1343,10 @@ public class TTSForegroundService extends Service {
         if (useSpeakDirect) {
             // speak 模式：没有 MediaPlayer，直接从当前 chunk 重新朗读
             speakGen++; // 新 utterance 将携带新 gen，安全递增
-            startPositionBroadcast();
+            directRetryIdx = -1;
+            directRetryCount = 0;
+            activeDirectUid = null;
+            // 位置广播交给 onStart（真正开始播放时）启动，避免暂停恢复后提前推静止位置
             ttsHandler.post(this::playDirectSpeakChunk);
             return;
         }
@@ -1178,6 +1363,11 @@ public class TTSForegroundService extends Service {
                 }
                 mediaPlayer.start();
                 startPositionBroadcast();
+                {
+                    final MediaPlayer rmp = mediaPlayer;
+                    final int resumeToken = ++playToken;
+                    armMediaStallWatchdog(rmp, speakGen, resumeToken);
+                }
                 // 补发 N+1 预生成（暂停时已取消）
                 final int prefetchIdx = chunkIndex + 1;
                 final int gen = speakGen;
@@ -1195,6 +1385,8 @@ public class TTSForegroundService extends Service {
         } else {
             // 合成被中断（暂停时 tts.stop() 取消了进行中的合成）→ 重新合成当前 chunk
             speakGen++; // 将创建新 MediaPlayer，安全递增
+            synthRetryIdx = -1;
+            synthRetryCount = 0;
             ttsHandler.post(this::playChunkOnly);
         }
     }
@@ -1209,6 +1401,9 @@ public class TTSForegroundService extends Service {
         isPaused = true;
         // ★ 不再 speakGen++：同 handlePause，isPaused 守卫已足够
         synthForChunk = -1;
+        synthRetryIdx = -1;
+        synthRetryCount = 0;
+        activeDirectUid = null;
         stopPositionBroadcast();
         // ★ tts.stop() 必须在 ttsHandler 线程调用，主线程调用会导致
         //   后续 synthesizeToFile 被引擎静默丢弃。
@@ -1378,7 +1573,8 @@ public class TTSForegroundService extends Service {
             final int retryIdx = idx;
             final int retryGen = speakGen;
             ttsHandler.postDelayed(() -> {
-                if (speakGen != retryGen || isStopped || isPaused) {
+                if (speakGen != retryGen) return; // 旧 generation 不触碰新会话状态
+                if (isPaused || (isStopped && !isPreSynthesis)) {
                     synthForChunk = -1;
                     return;
                 }
@@ -1393,31 +1589,9 @@ public class TTSForegroundService extends Service {
                         new File(getCacheDir(), "tts_g" + speakGen + "_c" + retryIdx + ".wav"),
                         "g" + speakGen + "_c" + retryIdx);
                 if (r == TextToSpeech.ERROR) {
-                    // 三次尝试均失败
-                    synthFailureCount++;
-                    android.util.Log.w("TTSFgSvc", "synthesizeToFile all 3 attempts failed for chunk " + retryIdx
-                            + " (" + synthFailureCount + "/" + MAX_SYNTH_FAILURES + ")");
-                    if (isPreSynthesis) {
-                        emitLog("pre-synth all retries ERROR");
-                        return;
-                    }
-                    if (synthFailureCount >= getMaxSynthFailures()) {
-                        useSpeakDirect = true;
-                        synthFailureCount = 0;
-                        synthForChunk = -1;
-                        final int g = speakGen;
-                        ttsHandler.post(() -> {
-                            if (speakGen != g || isStopped || isPaused) return;
-                            playDirectSpeakChunk();
-                        });
-                        return;
-                    }
-                    synthForChunk = -1;
-                    final int g = speakGen;
-                    mainHandler.post(() -> {
-                        if (speakGen != g || isStopped) return;
-                        onChunkPlaybackComplete(g);
-                    });
+                    // 三次尝试均失败：交统一重试流程（重试本块，不静默跳过）
+                    android.util.Log.w("TTSFgSvc", "synthesizeToFile all 3 attempts failed for chunk " + retryIdx);
+                    handleSynthChunkFailure(retryIdx, retryGen, "synthesizeToFile ERROR x3");
                 }
             }, 100);
             return;
@@ -1438,29 +1612,47 @@ public class TTSForegroundService extends Service {
             return;
         }
         String text = chunks.get(chunkIndex);
-        String uid  = "g" + speakGen + "_c" + chunkIndex;
+        final int curChunk = chunkIndex;
+        final int gen = speakGen;
+        // 直读 uid 用 "d" 前缀 + 尝试序号：与合成回调彻底隔离，旧尝试回调直接作废
+        final String uid = "d" + gen + "_c" + curChunk + "_a" + (++directAttemptSeq);
+        activeDirectUid = uid;
         setTtsParams();
         // speak 模式下变速通过 setSpeechRate 实现（合成和播放一体，不像 MediaPlayer 可以变速不变调）
         t.setSpeechRate(Math.max(0.1f, playRate));
         directChunkStarted = false;
         directChunkStartWallMs = 0;
-        int ret = t.speak(text, TextToSpeech.QUEUE_ADD, null, uid);
-        if (ret == TextToSpeech.ERROR) {
-            // speak() 被拒绝。引擎通常仍会触发 onError 回调 → buildUtteranceListener 中处理。
-            // 不在此处调用 onDirectSpeakChunkDone，避免与 onError 回调双重推进。
-            android.util.Log.w("TTSFgSvc", "speak() returned ERROR for chunk " + chunkIndex);
-        }
+        // QUEUE_FLUSH：重试/恢复时替换队列中尚未播放的旧 utterance，避免同块重复朗读
+        int ret = t.speak(text, TextToSpeech.QUEUE_FLUSH, null, uid);
         // 更新进度位置
         chunkStartPositionMs = calculateChunkStartPositionMs();
         acquireWakeLock();
         updatePlaybackState(true);
-        startPositionBroadcast();
-        // 推送当前位置
-        Listener cb = listener;
-        if (cb != null) {
-            long totalMs = fullTotalDurationMs > 0 ? fullTotalDurationMs : getTotalDurationMs();
-            cb.onPosition(chunkStartPositionMs, totalMs, directSpeakCharsDone);
+        if (ret == TextToSpeech.ERROR) {
+            // speak() 同步被拒；不依赖 onError 回调，主动重试本块（先作废旧 uid 防重复回调）
+            android.util.Log.w("TTSFgSvc", "speak() returned ERROR for chunk " + curChunk);
+            if (uid.equals(activeDirectUid)) activeDirectUid = null;
+            handleDirectChunkFailure(gen);
+            return;
         }
+        // ★ 不在此处 startPositionBroadcast() / 推 onPosition：
+        //   直读模式真正的播放起点是引擎 onStart（buildUtteranceListener 里启动广播与
+        //   更新播放态），提前推会把「加入队列」伪装成「已开始播放」——JS 侧首音延迟
+        //   变成假数据，且引擎假成功（永不 onStart）时也会被误判为位置已到达。
+        // ★ 直读启动看门狗：引擎接受 speak() 却迟迟不回调 onStart = 假成功 → 回传错误。
+        final String watchUid = uid;
+        final int watchGen = gen;
+        final int watchChunk = curChunk;
+        mainHandler.postDelayed(() -> {
+            if (speakGen != watchGen || isStopped || isPaused) return;
+            if (!useSpeakDirect || chunkIndex != watchChunk || directChunkStarted) return;
+            if (!watchUid.equals(activeDirectUid)) return; // 已被重试/新一轮替代
+            android.util.Log.w("TTSFgSvc", "directSpeak watchdog: no onStart in "
+                    + DIRECT_START_TIMEOUT_MS + "ms for chunk " + watchChunk);
+            emitLog("directSpeak watchdog: no onStart → error");
+            activeDirectUid = null;
+            notifyError("语音引擎未响应朗读（直读无回调），请更换系统 TTS 引擎后重试");
+        }, DIRECT_START_TIMEOUT_MS);
     }
 
     /**
@@ -1469,6 +1661,8 @@ public class TTSForegroundService extends Service {
      */
     private void onDirectSpeakChunkDone(int gen) {
         if (speakGen != gen || isStopped || isPaused) return;
+        directRetryIdx = -1;
+        directRetryCount = 0;
 
         // 上报进度
         directSpeakCharsDone = 0;
@@ -1495,7 +1689,9 @@ public class TTSForegroundService extends Service {
         });
     }
 
-    /** 开始每 50ms 向 JS 推送一次实际播放位置。重入安全。 */
+    /**
+     * 开始每 50ms 向 JS 推送一次实际播放位置。重入安全。
+     */
     private void startPositionBroadcast() {
         if (positionRunnable != null) return; // 已在运行
         positionRunnable = () -> {
@@ -1543,17 +1739,10 @@ public class TTSForegroundService extends Service {
             //   计入合成失败：华为/鸿蒙引擎可能反复写入空文件导致无限重试循环。
             synthFailureCount++;
             if (synthFailureCount >= getMaxSynthFailures()) {
-                // 连续空文件达到阈值 → 切换到 speak() 直接播放
-                useSpeakDirect = true;
-                synthFailureCount = 0;
-                synthForChunk = -1;
+                // 连续空文件达到阈值 → 切换到 speak() 直接播放（从当前块继续，不跳块）
                 android.util.Log.w("TTSFgSvc", "startMediaPlayer: repeated empty file triggered useSpeakDirect fallback");
                 emitLog("empty file → useSpeakDirect fallback");
-                final int g = gen;
-                ttsHandler.post(() -> {
-                    if (speakGen != g || isStopped || isPaused) return;
-                    playDirectSpeakChunk();
-                });
+                switchToDirectSpeak(gen);
                 return;
             }
             // 未达阈值：延迟重合成
@@ -1613,19 +1802,31 @@ public class TTSForegroundService extends Service {
             }
 
             final File capturedFile = file;
+            final int watchChunk = chunkIndex;
             finalMp.setOnCompletionListener(completedMp -> {
                 deleteTempFile(capturedFile);
+                // 块序号/实例校验：复用 MediaPlayer 时丢弃旧块或重复的完成回调，避免多推进一块
+                if (speakGen != gen || isStopped || isPaused) return;
+                if (mediaPlayer != finalMp || chunkIndex != watchChunk) return;
                 onChunkPlaybackComplete(gen);
             });
             finalMp.setOnErrorListener((errMp, what, extra) -> {
                 android.util.Log.e("TTSFgSvc", "MediaPlayer error " + what + "/" + extra);
                 deleteTempFile(capturedFile);
-                onChunkPlaybackComplete(gen);
+                if (speakGen != gen || isStopped || isPaused) return true;
+                if (mediaPlayer != finalMp || chunkIndex != watchChunk) return true;
+                // 播放层错误（文件损坏/解码失败）：切直读模式重读当前块，不跳过整块
+                emitLog("MediaPlayer error " + what + "/" + extra + " → direct speak current chunk");
+                switchToDirectSpeak(gen);
                 return true;
             });
 
             mediaPlayer = finalMp;
             finalMp.start();
+            {
+                final int startToken = ++playToken;
+                armMediaStallWatchdog(finalMp, gen, startToken);
+            }
 
             android.util.Log.i("TTSFgSvc", "MediaPlayer: reused=" + reused
                     + ", prepareMs=" + _prepMs
@@ -1658,16 +1859,9 @@ public class TTSForegroundService extends Service {
             try { finalMp.release(); } catch (Exception ignored) {}
             if (mediaPlayer == finalMp) mediaPlayer = null;
             deleteTempFile(file);
-            // ★ MediaPlayer 启动失败（可能是预合成文件损坏）：
-            //   不直接跳过 chunk，而是在 ttsHandler 上延迟重合成一次。
-            final int retryGen = gen;
-            final int retryIdx = chunkIndex;
-            synthForChunk = -1;
-            ttsHandler.postDelayed(() -> {
-                if (speakGen != retryGen || isStopped || isPaused) return;
-                android.util.Log.i("TTSFgSvc", "retrying synth for chunk " + retryIdx + " after MediaPlayer failure");
-                doSynthesizeChunk(retryIdx);
-            }, 100);
+            // ★ MediaPlayer 启动失败（可能是合成文件损坏）：切直读模式重读当前块，不跳过
+            emitLog("MediaPlayer start failed → direct speak current chunk");
+            switchToDirectSpeak(gen);
         }
     }
 
@@ -1720,6 +1914,27 @@ public class TTSForegroundService extends Service {
             deleteTempFile(prefetched);
             ttsHandler.post(this::playChunkOnly);
         }
+    }
+
+    /**
+     * MediaPlayer 停滞看门狗：启动/恢复后 MEDIA_START_TIMEOUT_MS 内位置仍 <= 0，
+     * 说明音频未真正播放（合成文件异常/解码输出卡住）。直接回传错误，避免 JS 侧
+     * 只能靠位置停滞判定拖到更晚才发现。
+     */
+    private void armMediaStallWatchdog(final MediaPlayer mp, final int gen, final int token) {
+        final int watchChunk = chunkIndex;
+        mainHandler.postDelayed(() -> {
+            if (speakGen != gen || isStopped || isPaused) return;
+            if (useSpeakDirect || playToken != token || mediaPlayer != mp) return;
+            if (chunkIndex != watchChunk) return; // chunk 已推进（上一个 chunk 正常播完）
+            long pos = -1;
+            try { pos = mp.getCurrentPosition(); } catch (Exception ignored) {}
+            if (pos > 0) return;
+            android.util.Log.w("TTSFgSvc", "mediaWatchdog: pos stuck at " + pos
+                    + " after " + MEDIA_START_TIMEOUT_MS + "ms (chunk=" + watchChunk + ")");
+            emitLog("mediaWatchdog: pos stuck at " + pos + " → error");
+            notifyError("合成语音无法播放（播放位置停滞），请更换系统 TTS 引擎后重试");
+        }, MEDIA_START_TIMEOUT_MS);
     }
 
     /** 安全释放 MediaPlayer（忽略所有异常）。 */
@@ -1779,21 +1994,27 @@ public class TTSForegroundService extends Service {
         }
     }
 
-    /** Extract generation from utteranceId "g<gen>_c<chunk>" */
+    /** Extract generation from utteranceId: 合成 "g<gen>_c<chunk>" / 直读 "d<gen>_c<chunk>_a<attempt>" */
     private static int parseGen(String uid) {
-        if (uid == null || !uid.startsWith("g")) return -1;
+        if (uid == null || uid.length() < 3) return -1;
+        char prefix = uid.charAt(0);
+        if (prefix != 'g' && prefix != 'd') return -1;
         int sep = uid.indexOf('_');
         if (sep < 0) return -1;
         try { return Integer.parseInt(uid.substring(1, sep)); }
         catch (NumberFormatException e) { return -1; }
     }
 
-    /** Extract chunk index from utteranceId "g<gen>_c<chunk>" */
+    /** Extract chunk index from utteranceId "g<gen>_c<chunk>" / "d<gen>_c<chunk>_a<n>" */
     private static int parseChunk(String uid) {
         if (uid == null) return -1;
         int ci = uid.indexOf("_c");
         if (ci < 0) return -1;
-        try { return Integer.parseInt(uid.substring(ci + 2)); }
+        String s = uid.substring(ci + 2);
+        int end = 0;
+        while (end < s.length() && Character.isDigit(s.charAt(end))) end++;
+        if (end == 0) return -1;
+        try { return Integer.parseInt(s.substring(0, end)); }
         catch (NumberFormatException e) { return -1; }
     }
 
@@ -2079,6 +2300,12 @@ public class TTSForegroundService extends Service {
             speakGen++;
             // 重置流水线状态（循环重头，上一轮的预生成文件不再有效）
             synthForChunk = -1;
+            synthRetryIdx = -1;
+            synthRetryCount = 0;
+            directRetryIdx = -1;
+            directRetryCount = 0;
+            activeDirectUid = null;
+            directSpeakCharsDone = 0;
             deleteTempFile(nextTempFile);
             nextTempFile = null;
             updateNotification(true);

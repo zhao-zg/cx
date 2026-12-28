@@ -48,7 +48,7 @@ cx/
 │   ├── build-batch-txt.js       # 批次文件夹 TXT → training.json（优先路径）
 │   └── patch-hymn-from-word.py  # TXT 生成后，从晨兴 Word 补丁诗歌图片
 ├── encrypt_app_update.py  # CI 中加密 app-update.js（本地勿运行）
-└── release.bat         # 本地发布：按版本号自动判定热更/包更（热更仅推送分支，包更打 tag）；版本用 scripts/bump_version.py 递增
+└── release.bat         # 本地发布：按提示选择 1 热更 / 2 包更 / 3 不改版本号（1/2 内部调用 scripts/bump_version.py）；自动判定并创建 tag
 ```
 
 ## WHERE TO LOOK
@@ -61,7 +61,7 @@ cx/
 | 修改 PWA 首页 | `src/static/index.html` |
 | 修改安卓构建 | `android/`, `.github/workflows/android-release-offline.yml` |
 | 配置批次/服务器 | `config.yaml` |
-| 发布新版本 | `python scripts/bump_version.py hot|apk` 后 `.\release.bat`（自动判定热更/包更：热更仅推送分支，包更打 tag） |
+| 发布新版本 | `.\release.bat`（按提示选 1 热更 / 2 包更 / 3 不改版本号；自动判定热更/包更，均推送分支并创建 tag） |
 | training.json 格式 | 查看 `output/{YYYY-MM}/training.json` 示例 |
 
 ## COMMANDS
@@ -72,7 +72,7 @@ python main.py
 # 安卓开发调试
 npm run android:dev          # build + sync + open Android Studio
 
-# 发布（先用 bump_version.py hot|apk 递增版本，release.bat 自动判定并提交推送/打 tag）
+# 发布（release.bat 内选 1 热更 / 2 包更 / 3 不改版本号，自动判定并提交推送/打 tag）
 .\release.bat
 
 # 手动加密/还原 app-update.js（仅在需要本地测试加密时）
@@ -136,3 +136,5 @@ Hash 路由格式：`#/{batch}` → `#/{batch}/{chapter}/{view}`
 - `src/templates/` 含 `base.html`（主题引导）、`main_index.html`（首页）、`main_manifest.json`、`main_sw.js`
 - 前端新增 JS 文件时，需同步更新 `generator.py._copy_static_assets()` 中的 `shared_js_files` 列表
 - TTS 暂停/恢复位置计算 bug 是高频回归点，修改 `speech.js` 时特别注意坐标一致性
+
+> AI生成

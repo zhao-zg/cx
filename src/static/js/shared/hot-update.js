@@ -12,8 +12,7 @@
    *   - 客户端只请求 release.json 判断版本；用户确认后才拉 manifest 与差异文件。
    *   - 原生端（Capacitor）版本号 X.Y.Z：X.Y 为安装包基线，Z 为热更号；
    *     远端基线大于本机基线 → 提示更新安装包；基线相同且 Z 更大 → 热更。
-   *   - PWA 端按版本大小决定是否热更；若本机基础版本低于 release.minBase，
-   *     同样要求更新基础应用（兼容性兜底）。
+   *   - PWA 端没有安装包概念，统一按版本号大小决定是否热更（不受 minBase 影响）。
    */
 
   var VERSION = '2.0.0';
@@ -21,6 +20,7 @@
   var FETCH_TIMEOUT = 8000;
   var LS_AUTO = 'hot_auto_check_update';
   var LS_LAST = 'hot_last_check';
+  var LS_BASE_SEEN = 'hot_seen_base_line';
   var LS_DISMISS = 'hot_dismissed_version';
   var HOT_META_CACHE = 'hot-meta';
   var HOT_META_KEY = 'https://hot.local/meta';
@@ -42,7 +42,8 @@
   var AUTO_CHECK_DEFAULT = CFG.autoCheckDefault !== false;
   var CHECK_INTERVAL = positiveInt(CFG.checkIntervalMs, DEFAULT_CHECK_INTERVAL);
   var AUTO_DELAY = positiveInt(CFG.autoDelayMs, 1500);
-  var CONCURRENCY = Math.max(1, Math.min(6, parseInt(CFG.concurrency, 10) || 3));
+  // PWA 走 HTTP/2·HTTP/3 多路复用，小文件多、RTT 高的网络下并发 6 明显快于 3；原生桥接写入保持 3
+  var CONCURRENCY = Math.max(1, Math.min(6, parseInt(CFG.concurrency, 10) || (isNativePlatform() ? 3 : 6)));
   var FETCH_TIMEOUT_MS = positiveInt(CFG.fetchTimeoutMs, FETCH_TIMEOUT);
   var BOOT_SETTLE_MS = positiveInt(CFG.bootSettleMs, 300);
   var BOOT_TIMEOUT_MS = positiveInt(CFG.bootTimeoutMs, 15000);
@@ -58,6 +59,8 @@
   var autoTimer = null;
   var bootWatch = null;
   var bootFailed = false;
+  // 新安装 APK / 包更后首次启动：本次需忽略自动检查开关与节流做一次更新检查（只提示不静默下载）
+  var startupBasePrompt = false;
 
   // ---------------------------------------------------------------------------
   // 基础工具
@@ -139,6 +142,27 @@
   // 版本比较
   // ---------------------------------------------------------------------------
 
+  // 本地 Cache Storage 读/哈希/写入并发上限（校验、复用复制、暂存桶切换都走这里）
+  var LOCAL_CONCURRENCY = 6;
+
+  function runPool(items, limit, worker) {
+    var n = items.length;
+    if (!n) return Promise.resolve();
+    var index = 0;
+    var size = Math.min(Math.max(1, limit || 1), n);
+    var workers = [];
+    for (var w = 0; w < size; w++) {
+      workers.push((async function () {
+        while (true) {
+          var idx = index++;
+          if (idx >= n) return;
+          await worker(items[idx], idx);
+        }
+      })());
+    }
+    return Promise.all(workers);
+  }
+
   function parseSemver(v) {
     if (typeof v !== 'string') return null;
     var m = /^v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-+].*)?$/.exec(v.trim());
@@ -198,8 +222,9 @@
     var currentVersion = state.activeVersion || BUILD_VERSION;
     var current = parseSemver(currentVersion);
     if (!current) return 'none';
-    if (isBelowMinBase(state, release)) return 'base';
     if (isNativePlatform()) {
+      // minBase 仅用于原生端的兼容性兜底；PWA 没有安装包概念，永远走热更
+      if (isBelowMinBase(state, release)) return 'base';
       var localBase = parseSemver(state.baseLine || BASE_LINE) || parseSemver(baseLineOf(state.baseVersion || BUILD_VERSION));
       var remoteBase = parseSemver(baseLineOf(remoteVersion));
       if (localBase && remoteBase) {
@@ -617,35 +642,38 @@
     return openOverlay(html, opts);
   }
 
-  function showActionDialog(o) {
-    // 无 DOM 且无宿主弹窗环境（如 Node 单测）：不渲染界面，按“知道了/取消”默认值返回，避免误触发刷新/更新动作
-    if (typeof document === 'undefined' && !getDialogHost()) {
-      return Promise.resolve(o && o.confirmValue === 'ok' ? 'ok' : (o && o.cancelValue ? o.cancelValue : 'later'));
+  // 构建操作弹框 HTML（新建弹框与“检查中 → 结果”复用同一个弹框共用）
+  function buildActionDialogHtml(o, prefix) {
+    var cls = dialogClassNames(prefix);
+    var clCfg = o.changelog || null;
+    var clBlock = '';
+    if (clCfg) {
+      clBlock = '<div class="hot-cl" data-hot-cl>' +
+        '<div class="hot-cl-head">更新内容</div>' +
+        '<div class="hot-cl-inline" data-hot-cl-inline></div>' +
+        '<div class="hot-cl-loading" data-hot-cl-loading>正在加载更新内容…</div>' +
+        '<button class="hot-cl-hist-link" data-hot="history" type="button" style="display:none;">📖 历史版本 ›</button>' +
+        '</div>';
     }
+    var cancelText = o.cancelText ? '<button class="' + cls.cancel + '" data-hot="later" type="button">' + escHtml(o.cancelText) + '</button>' : '';
+    var extraText = o.extraText ? '<button class="' + cls.cancel + '" data-hot="extra" type="button">' + escHtml(o.extraText) + '</button>' : '';
+    return '<div class="' + cls.dialog + '" role="dialog" aria-modal="true" style="position:relative;">' +
+      '<button class="hot-dialog-x" data-hot="close" type="button" aria-label="关闭">×</button>' +
+      '<div class="' + cls.title + '">' + escHtml(o.title || '') + '</div>' +
+      '<div class="' + cls.desc + '">' + escHtml(o.desc || '') + '</div>' +
+      clBlock +
+      '<div class="' + cls.actions + '">' + cancelText + extraText +
+      '<button class="' + cls.confirm + ' hot-dialog-ok" data-hot="confirm" type="button">' + escHtml(o.confirmText || '确定') + '</button>' +
+      '</div></div>';
+  }
+
+  // 把操作弹框内容渲染到已有遮罩上（新建弹框和复用“检查中”弹框都走这里）
+  function mountActionDialog(o, overlay, prefix, registerClose) {
+    var cls = dialogClassNames(prefix);
     return new Promise(function (resolve) {
-      var prefix = detectDialogPrefix();
-      var cls = dialogClassNames(prefix);
       var decided = false;
       var clCfg = o.changelog || null;
-      var clBlock = '';
-      if (clCfg) {
-        clBlock = '<div class="hot-cl" data-hot-cl>' +
-          '<div class="hot-cl-head">更新内容</div>' +
-          '<div class="hot-cl-inline" data-hot-cl-inline></div>' +
-          '<div class="hot-cl-loading" data-hot-cl-loading>正在加载更新内容…</div>' +
-          '<button class="hot-cl-hist-link" data-hot="history" type="button" style="display:none;">📖 历史版本 ›</button>' +
-          '</div>';
-      }
-      var cancelText = o.cancelText ? '<button class="' + cls.cancel + '" data-hot="later" type="button">' + escHtml(o.cancelText) + '</button>' : '';
-      var html = '<div class="' + cls.dialog + '" role="dialog" aria-modal="true" style="position:relative;">' +
-        '<button class="hot-dialog-x" data-hot="close" type="button" aria-label="关闭">×</button>' +
-        '<div class="' + cls.title + '">' + escHtml(o.title || '') + '</div>' +
-        '<div class="' + cls.desc + '">' + escHtml(o.desc || '') + '</div>' +
-        clBlock +
-        '<div class="' + cls.actions + '">' + cancelText +
-        '<button class="' + cls.confirm + ' hot-dialog-ok" data-hot="confirm" type="button">' + escHtml(o.confirmText || '确定') + '</button>' +
-        '</div></div>';
-      var overlay;
+      overlay.mask.innerHTML = buildActionDialogHtml(o, prefix);
       var histOverlay = null;
       var clView = null;
       function closeHistory() {
@@ -659,23 +687,22 @@
         decided = true;
         closeHistory();
         resolve(v);
-        overlay.close();
+        try { overlay.close(); } catch (e) {}
       }
-      overlay = openDialogHtml(html, {
-        onClose: function () {
-          if (!decided) {
-            decided = true;
-            closeHistory();
-            resolve(o.cancelValue || 'later');
-          }
-        }
-      }, prefix);
+      function onHostClose() {
+        if (decided) return;
+        decided = true;
+        closeHistory();
+        resolve(o.cancelValue || 'later');
+      }
+      if (typeof registerClose === 'function') registerClose(onHostClose);
       overlay.mask.addEventListener('click', function (e) {
         var btn = findAction(e.target);
         if (!btn) return;
         var act = btn.getAttribute('data-hot');
         if (act === 'confirm') finish(o.confirmValue || 'confirm');
         else if (act === 'later') finish(o.cancelClickValue || o.cancelValue || 'later');
+        else if (act === 'extra') finish(o.extraValue || 'extra');
         else if (act === 'close') finish(o.cancelValue || 'later');
         else if (act === 'history') openHistoryPanel();
       });
@@ -760,6 +787,24 @@
         });
       }
     });
+  }
+
+  function showActionDialog(o) {
+    // 无 DOM 且无宿主弹窗环境（如 Node 单测）：不渲染界面，按“知道了/取消”默认值返回，避免误触发刷新/更新动作
+    if (typeof document === 'undefined' && !getDialogHost()) {
+      return Promise.resolve(o && o.confirmValue === 'ok' ? 'ok' : (o && o.cancelValue ? o.cancelValue : 'later'));
+    }
+    var prefix = detectDialogPrefix();
+    var html = buildActionDialogHtml(o, prefix);
+    var closeHandler = null;
+    var overlay = openDialogHtml(html, {
+      onClose: function () {
+        var h = closeHandler;
+        closeHandler = null;
+        if (h) { try { h(); } catch (e) {} }
+      }
+    }, prefix);
+    return mountActionDialog(o, overlay, prefix, function (fn) { closeHandler = fn; });
   }
 
   function showProgressOverlay(title, initialText) {
@@ -1155,7 +1200,7 @@
   }
 
   function createWebAdapter() {
-    var stageVersions = {};
+    var stageBuckets = {};
 
     return {
       getState: async function () {
@@ -1200,11 +1245,14 @@
         }
       },
 
-      beginStage: async function (version) {
+      // opts.reinstall=true 时先写入独立暂存桶 hot-<app>-<ver>-stage，提交校验通过后再切换覆盖正式桶，
+      // 下载失败/取消不会影响当前正在使用的版本缓存
+      beginStage: async function (version, opts) {
         if (!hasCacheStorage()) throw new Error('当前环境不支持 Cache Storage');
-        stageVersions[version] = true;
-        try { await global.caches.delete(hotCacheName(version)); } catch (e) {}
-        await global.caches.open(hotCacheName(version));
+        var bucket = (opts && opts.reinstall) ? (hotCacheName(version) + '-stage') : hotCacheName(version);
+        stageBuckets[version] = bucket;
+        try { await global.caches.delete(bucket); } catch (e) {}
+        await global.caches.open(bucket);
       },
 
       copyReuse: async function (version, items, activeVersion) {
@@ -1223,14 +1271,16 @@
           sourceCaches.push(k);
         }
         var target = await global.caches.open(targetName);
+        var sourceCacheObjs = [];
+        for (var c0 = 0; c0 < sourceCaches.length; c0++) {
+          try { sourceCacheObjs.push(await global.caches.open(sourceCaches[c0])); } catch (e) {}
+        }
         var handled = [];
-        for (var j = 0; j < items.length; j++) {
-          var item = items[j];
+        await runPool(items, LOCAL_CONCURRENCY, async function (item) {
           var found = null;
-          for (var c = 0; c < sourceCaches.length && !found; c++) {
+          for (var c = 0; c < sourceCacheObjs.length && !found; c++) {
             try {
-              var cache = await global.caches.open(sourceCaches[c]);
-              var res = await cacheMatchPath(cache, item.path);
+              var res = await cacheMatchPath(sourceCacheObjs[c], item.path);
               if (!res) continue;
               var buf = await res.arrayBuffer();
               var bytes = new Uint8Array(buf);
@@ -1245,31 +1295,47 @@
             await target.put(assetCacheKey(item.path), makeBytesResponse(found.bytes, found.type));
             handled.push(item.path);
           }
-        }
+        });
         return handled;
       },
 
       putStageFile: async function (version, item, bytes, contentType) {
         if (!hasCacheStorage()) throw new Error('当前环境不支持 Cache Storage');
-        var cache = await global.caches.open(hotCacheName(version));
+        var cache = await global.caches.open(stageBuckets[version] || hotCacheName(version));
         await cache.put(assetCacheKey(item.path), makeBytesResponse(bytes, contentType));
       },
 
       commit: async function (version, manifest) {
         if (!hasCacheStorage()) throw new Error('当前环境不支持 Cache Storage');
-        var cache = await global.caches.open(hotCacheName(version));
-        // 提交前逐文件复核暂存内容，避免写入不完整/损坏的版本
+        var finalName = hotCacheName(version);
+        var stageName = stageBuckets[version] || finalName;
+        var stage = await global.caches.open(stageName);
+        // 提交前逐文件复核暂存内容，避免写入不完整/损坏的版本（此时尚未触碰正式桶）
+        // 本地读/哈希并发执行：换版本时这里要复核整个清单（几百个文件），串行会卡在“正在提交更新…
         var files = (manifest && manifest.files) || [];
-        for (var i = 0; i < files.length; i++) {
-          var f = files[i];
-          var staged = await cacheMatchPath(cache, f.path);
+        await runPool(files, LOCAL_CONCURRENCY, async function (f) {
+          var staged = await cacheMatchPath(stage, f.path);
           if (!staged) throw new Error('暂存文件缺失: ' + f.path);
           var bytes = new Uint8Array(await staged.arrayBuffer());
           if (bytes.length !== f.size) throw new Error('暂存文件大小不符: ' + f.path);
           var hex = await sha256Hex(bytes);
           if (hex !== String(f.sha256 || '').toLowerCase()) throw new Error('暂存文件校验失败: ' + f.path);
+        });
+        var finalCache = stage;
+        if (stageName !== finalName) {
+          // 独立暂存桶：全部校验通过后才替换正式桶，并把暂存文件切换过去
+          try { await global.caches.delete(finalName); } catch (e) {}
+          finalCache = await global.caches.open(finalName);
+          await runPool(files, LOCAL_CONCURRENCY, async function (fj) {
+            var src = await cacheMatchPath(stage, fj.path);
+            if (!src) throw new Error('暂存文件缺失: ' + fj.path);
+            var buf = new Uint8Array(await src.arrayBuffer());
+            var type = 'application/octet-stream';
+            try { type = (src.headers && src.headers.get && src.headers.get('content-type')) || type; } catch (e) {}
+            await finalCache.put(assetCacheKey(fj.path), makeBytesResponse(buf, type));
+          });
         }
-        await cache.put(assetCacheKey('hot/manifest.json'), new Response(JSON.stringify(manifest), {
+        await finalCache.put(assetCacheKey('hot/manifest.json'), new Response(JSON.stringify(manifest), {
           headers: { 'Content-Type': 'application/json' }
         }));
         var meta = (await readHotMeta()) || {};
@@ -1281,7 +1347,10 @@
         meta.pendingAt = Date.now();
         meta.bootPending = !!meta.bootPending;
         await writeHotMeta(meta);
-        delete stageVersions[version];
+        if (stageName !== finalName) {
+          try { await global.caches.delete(stageName); } catch (e) {}
+        }
+        delete stageBuckets[version];
         notifySW('HOT_META_CHANGED');
       },
 
@@ -1358,10 +1427,10 @@
         if (meta.activeVersion) keep[hotCacheName(meta.activeVersion)] = true;
         if (meta.previousVersion) keep[hotCacheName(meta.previousVersion)] = true;
         if (meta.pendingVersion) keep[hotCacheName(meta.pendingVersion)] = true;
-        // 正在下载/提交的暂存版本也不能当陈旧缓存清理
-        for (var sv in stageVersions) {
-          if (Object.prototype.hasOwnProperty.call(stageVersions, sv)) {
-            keep[hotCacheName(sv)] = true;
+        // 正在下载/提交的暂存桶也不能当陈旧缓存清理
+        for (var sv in stageBuckets) {
+          if (Object.prototype.hasOwnProperty.call(stageBuckets, sv)) {
+            keep[stageBuckets[sv]] = true;
           }
         }
         var keys = await global.caches.keys();
@@ -1375,10 +1444,16 @@
 
       discardStage: async function (version) {
         if (!hasCacheStorage()) return;
+        var bucket = stageBuckets[version];
+        delete stageBuckets[version];
+        // 重新下载使用独立暂存桶：丢弃时只删暂存桶，正式版本缓存保持不动
+        if (bucket && bucket !== hotCacheName(version)) {
+          try { await global.caches.delete(bucket); } catch (e) {}
+          return;
+        }
         var meta = (await readHotMeta()) || {};
         if (meta.activeVersion === version || meta.pendingVersion === version) return;
         try { await global.caches.delete(hotCacheName(version)); } catch (e) {}
-        delete stageVersions[version];
       }
     };
   }
@@ -1418,6 +1493,7 @@
             platform: 'android',
             baseVersion: info.baseVersion || BUILD_VERSION,
             baseLine: info.baseLine || BASE_LINE,
+            fromBaseSupported: !!info.fromBaseSupported,
             activeVersion: info.activeVersion || BUILD_VERSION,
             previousVersion: info.previousVersion || '',
             pendingVersion: info.pendingVersion || '',
@@ -1428,6 +1504,16 @@
 
       readLocalManifest: function () {
         return callPlugin(plugin, 'readLocalManifest').then(function (res) {
+          var text = res && (res.manifest !== undefined ? res.manifest : res.data);
+          if (!text) return null;
+          var m = typeof text === 'string' ? JSON.parse(text) : text;
+          return validateManifest(m, m && m.version, APP);
+        }).catch(function () { return null; });
+      },
+
+      // 读取 APK 内置基准包的清单（不读当前生效的热更版本），用于"从基准包重新热更"
+      readBaseManifest: function () {
+        return callPlugin(plugin, 'readLocalManifest', { base: true }).then(function (res) {
           var text = res && (res.manifest !== undefined ? res.manifest : res.data);
           if (!text) return null;
           var m = typeof text === 'string' ? JSON.parse(text) : text;
@@ -1451,10 +1537,11 @@
         });
       },
 
-      commit: function (version, manifest) {
+      commit: function (version, manifest, opts) {
         return callPlugin(plugin, 'commit', {
           version: version,
-          manifest: JSON.stringify(manifest)
+          manifest: JSON.stringify(manifest),
+          fromBase: !!(opts && opts.fromBase)
         });
       },
 
@@ -1523,13 +1610,14 @@
     }
   }
 
-  function scheduleAutoCheck(delay) {
+  function scheduleAutoCheck(delay, opts) {
     clearAutoTimer();
     autoTimer = setTimeout(function () {
       autoTimer = null;
-      if (!getAutoCheckSetting()) return;
+      var startup = !!(opts && opts.startupPrompt);
+      if (!startup && !getAutoCheckSetting()) return;
       try {
-        checkForUpdates({ manual: false }).catch(function () {});
+        checkForUpdates(startup ? { manual: false, startupPrompt: true } : { manual: false }).catch(function () {});
       } catch (e) {}
     }, typeof delay === 'number' ? delay : AUTO_DELAY);
   }
@@ -1577,7 +1665,10 @@
     var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var op = { cancelled: false, committing: false, controller: controller };
     currentOperation = op;
-    var progress = showProgressOverlay('正在更新到 v' + release.version, '准备下载…');
+    var progress = showProgressOverlay(
+      (opts && opts.progressTitle) ? opts.progressTitle : ('正在更新到 v' + release.version),
+      '准备下载…'
+    );
     var dlStartedAt = 0;
     progress.onCancel(function () {
       if (op.committing) return;
@@ -1588,7 +1679,7 @@
 
     try {
       for (var attempt = 0; attempt < 2; attempt++) {
-        await ap.beginStage(release.version);
+        await ap.beginStage(release.version, { reinstall: !!(opts && opts.reinstall) });
         if (op.cancelled) throw makeCancelError();
         dlStartedAt = Date.now();
 
@@ -1671,7 +1762,7 @@
         op.committing = true;
         progress.update(attempt === 0 ? '正在提交更新…' : '正在重新校验并提交…', 100);
         try {
-          await ap.commit(release.version, manifest);
+          await ap.commit(release.version, manifest, { fromBase: !!(opts && opts.fromBase), reinstall: !!(opts && opts.reinstall) });
           progress.close();
           return { status: 'done' };
         } catch (commitErr) {
@@ -1700,7 +1791,7 @@
     var prefix = detectDialogPrefix();
     var cls = dialogClassNames(prefix);
     if (typeof document === 'undefined' && !getDialogHost()) {
-      return { close: function () {} };
+      return { close: function () {}, isOpen: function () { return false; } };
     }
     var html = '<div class="' + cls.dialog + '" role="dialog" aria-modal="true" style="position:relative;">' +
       '<button class="hot-dialog-x" data-hot="close" type="button" aria-label="关闭">×</button>' +
@@ -1709,18 +1800,32 @@
       '<div class="' + cls.actions + '"><button class="' + cls.confirm + ' hot-dialog-ok" data-hot="close" type="button">知道了</button></div>' +
       '</div>';
     var closed = false;
+    var closeHandler = null;
     var overlay = openDialogHtml(html, {
-      onClose: function () { closed = true; }
+      onClose: function () {
+        closed = true;
+        var h = closeHandler;
+        closeHandler = null;
+        if (h) { try { h(); } catch (e) {} }
+      }
     }, prefix);
-    overlay.mask.addEventListener('click', function (e) {
+    var checkClick = function (e) {
       var btn = findAction(e.target);
       if (btn && btn.getAttribute('data-hot') === 'close') {
         if (closed) return;
         closed = true;
         try { overlay.close(); } catch (e2) {}
       }
-    });
+    };
+    overlay.mask.addEventListener('click', checkClick);
     return {
+      isOpen: function () { return !closed; },
+      // 检查结果直接复用当前弹框：同一个遮罩/宿主弹框原地换内容，不关闭重开（无闪烁、无 history 抖动）
+      reuse: function (o) {
+        if (closed) return showActionDialog(o);
+        try { overlay.mask.removeEventListener('click', checkClick); } catch (e) {}
+        return mountActionDialog(o, overlay, prefix, function (fn) { closeHandler = fn; });
+      },
       close: function () {
         if (closed) return;
         closed = true;
@@ -1815,28 +1920,136 @@
     } catch (e) { return null; }
   }
 
-  function forceRefreshPwa() {
-    var jobs = [];
+  // 清掉指定版本之外的旧缓存：full=false 只清热更桶（hot-<app>-*）；full=true 清掉全部业务/数据缓存
+  async function clearPwaOldCaches(version, full) {
+    var keep = {};
+    keep[hotCacheName(version)] = true;
+    keep[HOT_META_CACHE] = true;
     try {
       if (global.caches && typeof global.caches.keys === 'function') {
-        jobs.push(global.caches.keys().then(function (keys) {
-          return Promise.all(keys.map(function (k) { return global.caches.delete(k); }));
-        }).catch(function () {}));
+        var keys = await global.caches.keys();
+        for (var i = 0; i < keys.length; i++) {
+          var k = keys[i];
+          if (keep[k]) continue;
+          if (!full && k.indexOf('hot-' + APP + '-') !== 0) continue;
+          try { await global.caches.delete(k); } catch (e) {}
+        }
       }
     } catch (e) {}
+    if (full) {
+      try {
+        ['bk_pwa_version', 'cx_pwa_version', 'bk_all_cached'].forEach(function (k) {
+          try { global.localStorage.removeItem(k); } catch (e) {}
+        });
+      } catch (e) {}
+    }
+  }
+
+  async function finishReapply(result, ap, release, setStatus, failDialog) {
+    if (result && result.status === 'done') {
+      setStatus('更新完成');
+      try {
+        await ap.activate(release.version);
+      } catch (e) {
+        return failDialog('重启失败', e && e.message ? e.message : String(e));
+      }
+      return { status: 'restarting', version: release.version };
+    }
+    if (result && result.status === 'cancelled') {
+      setStatus('已取消');
+      return { status: 'cancelled' };
+    }
+    setStatus('重新下载失败');
+    return failDialog('更新失败', (result && result.error) || '未知错误');
+  }
+
+  // "重新下载/重新热更"：
+  // - 原生（APK）：读取 APK 内置基准包清单，按基准包计算差异，只下载基准包之后变化的文件；
+  //   提交时 fromBase=true 让插件从暂存区 + APK 内置资源重建版本目录（等价于还原到基准包后重新热更）；
+  // - PWA：下载到独立暂存桶（失败/取消不影响现有缓存），校验通过后切换为新版本桶再清理旧缓存：
+  //   默认只清热更桶；确认框里选"彻底重装"时额外清空全部缓存。
+  // 两种方式都先显示预计下载大小确认框，用户确认后才开始下载。
+  async function reapplyUpdate(base, release, state, opts) {
+    opts = opts || {};
+    var ap = getAdapter();
+    var statusEl = opts.statusEl || null;
+    function setStatus(text) { if (statusEl) { try { statusEl.textContent = text; } catch (e) {} } }
+    function failDialog(title, desc) {
+      return showActionDialog({
+        title: title,
+        desc: desc,
+        confirmText: '知道了',
+        confirmValue: 'ok',
+        cancelValue: 'ok'
+      }).then(function () { return { status: 'error', error: desc }; });
+    }
+    var native = isNativePlatform();
+    var manifest = null;
     try {
-      ['bk_pwa_version', 'cx_pwa_version', 'bk_all_cached'].forEach(function (k) {
-        try { global.localStorage.removeItem(k); } catch (e) {}
+      manifest = await fetchManifest(release, base, opts.signal);
+    } catch (e) {
+      if (isCancelError(e)) return { status: 'cancelled' };
+      return failDialog('重新下载失败', e && e.message ? e.message : String(e));
+    }
+    if (native) {
+      if (!state || !state.fromBaseSupported) {
+        return failDialog('重新下载失败', '当前安装包版本过低，不支持从基准包重新热更，请更新 App 安装包');
+      }
+      var baseVersion = state.baseVersion || BUILD_VERSION;
+      var baseManifest = null;
+      try { baseManifest = await ap.readBaseManifest(); } catch (e) { baseManifest = null; }
+      if (!baseManifest || baseManifest.version !== baseVersion) {
+        return failDialog('重新下载失败', '读取基准包清单失败（基准版本 ' + baseVersion + '）');
+      }
+      var baseDiff = computeDiff(baseManifest, manifest, baseVersion);
+      var confirmNative = await showActionDialog({
+        title: '重新热更',
+        desc: '将以基准包 v' + baseVersion + ' 为基础重新下载并重建 v' + release.version + '。\n预计下载：' +
+          formatBytes(baseDiff.totalBytes) + '（' + baseDiff.changed.length + ' 个文件）\n完成后应用将自动重启。',
+        cancelText: '取消',
+        cancelValue: 'cancel',
+        confirmText: '开始重新热更',
+        confirmValue: 'go'
       });
-    } catch (e) {}
-    Promise.all(jobs).then(function () {
-      setTimeout(function () { try { global.location.reload(); } catch (e) {} }, 60);
+      if (confirmNative !== 'go') return { status: 'cancelled' };
+      setStatus('正在重新热更…');
+      var nativeResult = await performUpdate(base, release, manifest, baseDiff, { activeVersion: baseVersion }, {
+        fromBase: true,
+        progressTitle: '正在从基准包 v' + baseVersion + ' 重新热更到 v' + release.version
+      });
+      return finishReapply(nativeResult, ap, release, setStatus, failDialog);
+    }
+    // PWA：全量重新下载到独立暂存桶
+    var fullDiff = computeDiff(null, manifest, state && state.activeVersion);
+    var confirmPwa = await showActionDialog({
+      title: '重新下载',
+      desc: '将重新下载 v' + release.version + ' 的全部文件，完成后自动刷新。\n预计下载：' +
+        formatBytes(fullDiff.totalBytes) + '（' + fullDiff.changed.length + ' 个文件）\n下载期间现有缓存保持可用；完成后清理旧的热更缓存。\n选“彻底重装”会额外清空全部缓存（含离线/数据缓存）。',
+      cancelText: '取消',
+      cancelValue: 'cancel',
+      extraText: '彻底重装',
+      extraValue: 'full',
+      confirmText: '重新下载',
+      confirmValue: 'normal'
     });
+    if (confirmPwa !== 'normal' && confirmPwa !== 'full') return { status: 'cancelled' };
+    var full = confirmPwa === 'full';
+    setStatus(full ? '正在彻底重装…' : '正在重新下载…');
+    var pwaResult = await performUpdate(base, release, manifest, fullDiff, { activeVersion: state && state.activeVersion }, {
+      reinstall: true,
+      progressTitle: '正在重新下载 v' + release.version
+    });
+    if (pwaResult && pwaResult.status === 'done') {
+      // 新版本桶已切换并校验完成，再清理旧缓存；清理失败不影响新版本
+      try { await clearPwaOldCaches(release.version, full); } catch (e) {}
+    }
+    return finishReapply(pwaResult, ap, release, setStatus, failDialog);
   }
 
   async function checkForUpdates(opts) {
     opts = opts || {};
     var manual = !!opts.manual;
+    var startupPrompt = !!opts.startupPrompt;
     var statusEl = opts.statusEl || null;
     function setStatus(text) {
       if (statusEl) {
@@ -1876,13 +2089,27 @@
       } catch (e) {}
       return Promise.resolve();
     }
+      // 结果弹框：优先原地复用“检查中”弹框；若用户已手动关掉检查中弹框，则等关闭落地后再开新弹框
+      function askResult(o) {
+        var ind = indicator;
+        indicator = null;
+        if (ind && typeof ind.isOpen === 'function' && ind.isOpen() && typeof ind.reuse === 'function') {
+          return ind.reuse(o);
+        }
+        var wait = Promise.resolve();
+        if (ind) {
+          try { ind.close(); } catch (e) {}
+          try { if (typeof ind.waitClosed === 'function') wait = ind.waitClosed(); } catch (e) {}
+        }
+        return wait.then(function () { return showActionDialog(o); });
+      }
       try {
         if (manual) {
           indicator = opts.__indicator || showCheckingDialog('检查更新');
           opts.__indicator = null;
           setStatus('检查中…');
         }
-        if (!manual) {
+        if (!manual && !startupPrompt) {
           if (!getAutoCheckSetting()) return { status: 'disabled' };
           try {
             if (typeof global.navigator !== 'undefined' && global.navigator.onLine === false) {
@@ -1914,7 +2141,17 @@
         var state = await ap.getState();
         var kind = classifyVersion(remoteVersion, state, release);
 
-        if (!manual) {
+        if (!manual && startupPrompt) {
+          // 新装 APK / 包更后首启检查：忽略自动检查开关与节流；无更新/已忽略时静默，
+          // 有更新则直接落入下方统一结果弹框流程（立即更新 / 稍后，用户确认后才下载）
+          if (kind === 'none') {
+            setStatus('已是最新版本');
+            return { status: 'up-to-date', remoteVersion: remoteVersion, currentVersion: state.activeVersion };
+          }
+          if (readLS(LS_DISMISS) === remoteVersion) {
+            return { status: 'dismissed', remoteVersion: remoteVersion };
+          }
+        } else if (!manual) {
           // 自动检查：无更新静默；有新版本只弹非阻断顶部 toast（恢复旧版自动检查提示），
           // 点“查看详情”再进入手动检查的统一弹窗。
           // 请求期间用户可能已在设置里关闭「自动检查更新」：关闭后不再提示
@@ -1932,23 +2169,25 @@
         }
 
         // ── 手动检查：所有结果都用统一弹窗展示（即使传了 statusEl 也弹窗，statusEl 仅作补充状态） ──
-        await closeIndicator();
         if (kind === 'none') {
           setStatus('已是最新版本');
           var extraCancelText = '';
           var extraCancelValue = 'ok';
           if (isNativePlatform()) {
-            extraCancelText = '重新下载安装包';
-            extraCancelValue = 'redownload';
+            // 只有已应用过热更、且插件支持从基准包重建时才提供"重新热更"（回退基准包+重新热更）
+            if (state.fromBaseSupported && state.activeVersion && state.activeVersion !== state.baseVersion) {
+              extraCancelText = '重新热更';
+              extraCancelValue = 'reapply';
+            }
           } else {
             try {
               if (global.caches && typeof global.caches.keys === 'function') {
-                extraCancelText = '强制刷新缓存';
-                extraCancelValue = 'refresh';
+                extraCancelText = '重新下载';
+                extraCancelValue = 'reapply';
               }
             } catch (e) {}
           }
-          var noneChoice = await showActionDialog({
+          var noneChoice = await askResult({
             title: '检查更新',
             desc: '当前已是最新版本（v' + (state.activeVersion || BUILD_VERSION) + '）。',
             cancelText: extraCancelText || undefined,
@@ -1963,10 +2202,12 @@
               inline: 'current'
             }
           });
-          if (noneChoice === 'redownload') {
-            try { openBaseUpdate(release); } catch (e) {}
-          } else if (noneChoice === 'refresh') {
-            forceRefreshPwa();
+          if (noneChoice === 'reapply') {
+            var reapplyResult = await reapplyUpdate(base, release, state, { signal: opts.signal, statusEl: statusEl });
+            if (reapplyResult && (reapplyResult.status === 'error' || reapplyResult.status === 'cancelled')) {
+              return reapplyResult;
+            }
+            return { status: 'restarting', version: release.version, reinstall: true };
           }
           return { status: 'up-to-date', remoteVersion: remoteVersion, currentVersion: state.activeVersion };
         }
@@ -1980,7 +2221,7 @@
           if (vmeta && typeof vmeta.apk_size === 'number' && vmeta.apk_size > 0) {
             sizeLine = '\n安装包大小：' + formatBytes(vmeta.apk_size);
           }
-          var baseChoice = await showActionDialog({
+          var baseChoice = await askResult({
             title: nativeBase ? '需要更新安装包' : '需要更新应用',
             desc: nativeBase
               ? ('发现新版本 v' + remoteVersion + '，需要先更新 App 安装包。\n当前安装包：' + (state.baseLine || BASE_LINE) +
@@ -2004,7 +2245,7 @@
           }
           var opened = openBaseUpdate(release);
           if (!opened) {
-            await showActionDialog({
+            await askResult({
               title: nativeBase ? '更新安装包' : '更新应用',
               desc: nativeBase
                 ? '请前往应用商店或发布页面下载安装新版本 v' + remoteVersion + '。'
@@ -2026,7 +2267,7 @@
         var diff = computeDiff(localManifest, manifest, state.activeVersion);
 
         setStatus('发现新版本 v' + remoteVersion);
-        var decision = await showActionDialog({
+        var decision = await askResult({
           title: '发现新版本 v' + remoteVersion,
           desc: '当前版本：v' + (state.activeVersion || BUILD_VERSION) + '\n预计下载：' +
             formatBytes(diff.totalBytes) + '（' + diff.changed.length + ' 个文件）',
@@ -2050,7 +2291,7 @@
         var result = await performUpdate(base, release, manifest, diff, state, opts);
         if (result.status === 'done') {
           setStatus('更新完成');
-          var restartChoice = await showActionDialog({
+          var restartChoice = await askResult({
             title: '更新完成',
             desc: '新版本 v' + remoteVersion + ' 已下载完成，\n重启应用后生效。',
             cancelText: '稍后重启',
@@ -2062,7 +2303,7 @@
             try {
               await ap.activate(release.version);
             } catch (e) {
-              await showActionDialog({
+              await askResult({
                 title: '重启失败',
                 desc: String(e && e.message ? e.message : e),
                 confirmText: '知道了',
@@ -2080,7 +2321,7 @@
           return { status: 'cancelled' };
         }
         setStatus('更新失败');
-        await showActionDialog({
+        await askResult({
           title: '更新失败',
           desc: result.error || '未知错误',
           confirmText: '知道了',
@@ -2093,9 +2334,8 @@
         var msg = e && e.message ? e.message : String(e);
         setStatus('检查更新失败');
         if (manual) {
-          await closeIndicator();
           try {
-            await showActionDialog({
+            await askResult({
               title: '检查更新失败',
               desc: msg,
               confirmText: '知道了',
@@ -2223,7 +2463,12 @@
     } else {
       setTimeout(markReady, BOOT_SETTLE_MS);
     }
-    if (getAutoCheckSetting()) scheduleAutoCheck(AUTO_DELAY);
+    if (startupBasePrompt) {
+      startupBasePrompt = false;
+      scheduleAutoCheck(AUTO_DELAY, { startupPrompt: true });
+    } else if (getAutoCheckSetting()) {
+      scheduleAutoCheck(AUTO_DELAY);
+    }
   }
 
   async function init() {
@@ -2246,6 +2491,14 @@
         }
         // 已加载新版本脚本，等待应用启动确认；出错/超时则重试或回退
         armBootWatch(ap);
+      }
+      // 新装 APK / 包更后首次启动：baseLine 变化（或首次无记录）则标记一次首启检查
+      if (state && isNativePlatform()) {
+        var curBaseLine = state.baseLine || baseLineOf(state.baseVersion || BUILD_VERSION) || '0';
+        if (curBaseLine && curBaseLine !== '0' && readLS(LS_BASE_SEEN) !== curBaseLine) {
+          writeLS(LS_BASE_SEEN, curBaseLine);
+          startupBasePrompt = true;
+        }
       }
     } catch (e) {}
     if (typeof document !== 'undefined' && document.readyState === 'loading') {
@@ -2313,6 +2566,8 @@
       showProgressOverlay: showProgressOverlay,
       openDialogHtml: openDialogHtml,
       performUpdate: performUpdate,
+      clearPwaOldCaches: clearPwaOldCaches,
+      reapplyUpdate: reapplyUpdate,
       fetchChangelog: fetchChangelog,
       parseChangelog: parseChangelog,
       selectChangelogView: selectChangelogView,

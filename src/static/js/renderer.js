@@ -707,6 +707,27 @@
     setContent(html, 'cv', batchPath, chapter, training);
   }
 
+  // 听抄一级大点与同篇纲目一级大点对应时，借用纲目已校准的 ctx_scripture。
+  // 不在听抄一级大点之间共享完整上下文：正文讲述中提到的其他书卷会污染后续
+  // 大点标题（如本应继承以弗所书的「一22～23」被带到耶利米书）。
+  function findOutlineRootCtx(chapter, detailSec, index) {
+    if (!chapter || !detailSec || detailSec.ctx_scripture) return '';
+    var outlines = chapter.outline_sections || [];
+    function key(s) {
+      return (s && s.level || '') + '|' + String(s && s.title || '')
+        .replace(/\s+/g, '').replace(/[─—]/g, '—').replace(/～/g, '~');
+    }
+    var target = key(detailSec);
+    var matched = outlines[index];
+    if (!matched || key(matched) !== target) {
+      matched = null;
+      for (var i = 0; i < outlines.length; i++) {
+        if (key(outlines[i]) === target) { matched = outlines[i]; break; }
+      }
+    }
+    return matched && matched.ctx_scripture ? matched.ctx_scripture : '';
+  }
+
   // ── 视图: h（听抄）────────────────────────────────────────────────────
 
   function renderH(batchPath, chapter, training) {
@@ -736,7 +757,15 @@
     }
     var detailSecs = chapter.detail_sections || [];
     for (var di = 0; di < detailSecs.length; di++) {
-      content += renderMessageSection(detailSecs[di], 1, msgCtxBox.val);
+      // 一级大点仍各自从 msgCtxBox.val 起算，避免正文上下文跨大点污染；
+      // 仅当同篇纲目有对应节点及 ctx_scripture 时，用该校准上下文覆盖起点。
+      var rootCtx = msgCtxBox.val;
+      var outlineCtx = findOutlineRootCtx(chapter, detailSecs[di], di);
+      if (outlineCtx && win.CXRef && win.CXRef.scanCtx) {
+        var calibratedCtx = win.CXRef.scanCtx(outlineCtx, rootCtx);
+        if (calibratedCtx) rootCtx = calibratedCtx;
+      }
+      content += renderMessageSection(detailSecs[di], 1, rootCtx);
     }
 
     var html = '<div class="container">' +
@@ -1049,13 +1078,25 @@
 
     setContent(html, 'cx', batchPath, chapter, training);
 
-    // 确定初始显示天（三级优先）：书签跳转天索引 > 上次朗读的天 > 按当前星期。
-    // 书签 key 读后即删；朗读 key 读后保留（speech.js 恢复逻辑还需按它定位进度）。
+    // 确定初始显示天（优先级）：书签跳转天 > 自动进度今日目标天 > 上次朗读的天 > 当前星期。
+    // 书签 key 读后即删；朗读 key 读后保留（speech.js 恢复该天进度时按 day 匹配）。
+    // 自动进度目标按当日缓存（cx_ap_target），同日重开/重渲染均有效且优先级高于朗读记录，
+    // 周五朗读过也不会在周六把自动定位拉回周五；朗读记录只作为其它篇目/未启用自动进度时
+    // 的「继续上次听到的那天」位置记忆。
     var bmDayKey = 'cx_bm_day:' + batchPath + '/' + chapter.number + '/cx';
     var bmDayVal = -1;
     try { bmDayVal = parseInt(localStorage.getItem(bmDayKey) || '-1', 10); localStorage.removeItem(bmDayKey); } catch(e){}
-    var speechDayVal = -1;
+    var apDayVal = -1;
     if (bmDayVal < 0) {
+      try {
+        if (win.CXAutoProgress && typeof win.CXAutoProgress.getTodayDayIndex === 'function') {
+          apDayVal = win.CXAutoProgress.getTodayDayIndex(batchPath, chapter.number);
+          if (typeof apDayVal !== 'number' || isNaN(apDayVal)) apDayVal = -1;
+        }
+      } catch(e) { apDayVal = -1; }
+    }
+    var speechDayVal = -1;
+    if (bmDayVal < 0 && apDayVal < 0) {
       try {
         var _spRaw = localStorage.getItem('cx_speech:' + batchPath + '/' + chapter.number + '/cx');
         if (_spRaw) {
@@ -1064,7 +1105,9 @@
         }
       } catch(e){}
     }
-    var initialPage = (bmDayVal >= 0) ? bmDayVal : (speechDayVal >= 0 ? speechDayVal : currentWeekdayIdx());
+    var initialPage = (bmDayVal >= 0) ? bmDayVal
+      : (apDayVal >= 0 ? apDayVal
+      : (speechDayVal >= 0 ? speechDayVal : currentWeekdayIdx()));
     if (initialPage >= revivals.length) initialPage = 0;
     setTimeout(function(){ initDayPager(initialPage); }, 0);
   }
@@ -1175,6 +1218,11 @@
       if (prevBtn) prevBtn.disabled = currentPage === 0;
       if (nextBtn) nextBtn.disabled = currentPage === totalPages - 1;
       if (indicator) indicator.textContent = (currentPage+1) + ' / ' + totalPages;
+      // 切到某天页时：若该天存在上次朗读记录（记录 day 与当前天一致），恢复进度条/高亮。
+      // 朗读记录只在这样的“对上天页”场景使用，不参与初始显示天的选择。
+      if (win.CXSpeech && typeof win.CXSpeech.restoreProgress === 'function') {
+        try { win.CXSpeech.restoreProgress(); } catch(e) {}
+      }
       requestAnimationFrame(function() {
         requestAnimationFrame(function() {
           updateHeight();
@@ -1542,7 +1590,9 @@
             if (el.textContent.trim()) segs.push({el: el});
           });
         } else {
-          document.querySelectorAll('.outline-item').forEach(function(el){
+          // 纲目节点标题 + 节点下正文段落（.outline-node-content > .outline-content-text）
+          // 合并选择器按 DOM 文档顺序收集；漏掉 .outline-content-text 会导致节点下整段不朗读
+          document.querySelectorAll('.outline-item, .outline-content-text').forEach(function(el){
             if (el.textContent.trim()) segs.push({el: el});
           });
         }
@@ -1554,15 +1604,14 @@
               if (el.textContent.trim()) segs.push({el: el});
             });
           } else {
-            active.querySelectorAll('.outline-item').forEach(function(el){
+            // 纲目节点标题 + 节点下正文段落按 DOM 顺序；漏掉 .outline-content-text 会整段不读
+            active.querySelectorAll('.outline-item, .outline-content-text').forEach(function(el){
               if (el.textContent.trim()) segs.push({el: el});
             });
             var feedingSec = active.querySelector('.feeding-section');
             if (feedingSec) {
-              feedingSec.querySelectorAll('.scripture-block-static').forEach(function(block){
-                if (block.textContent.trim()) segs.push({el: block});
-              });
-              feedingSec.querySelectorAll('.feeding-scripture').forEach(function(s){
+              // 两类经文条目可能交错排列，合并选择器保持 DOM 顺序
+              feedingSec.querySelectorAll('.scripture-block-static, .feeding-scripture').forEach(function(s){
                 if (s.textContent.trim()) segs.push({el: s});
               });
             }
@@ -2030,6 +2079,8 @@
     outlineLevelClass: outlineLevelClass,
     // 供自动进度等模块复用统一的训练读取/缓存/离线兜底逻辑
     loadTraining: loadTraining,
+    // 供测试/诊断：视图朗读元素收集器（返回 [{el}]，顺序与 initSpeechForView 一致）
+    buildGetElements: buildGetElements,
     // 清除指定训练的内存缓存（删除训练时调用，避免删除后仍从内存秒开）
     invalidateCache: function (batchPath) {
       if (!batchPath) return;

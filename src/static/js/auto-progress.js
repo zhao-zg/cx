@@ -20,6 +20,10 @@
 
   var STORAGE_KEY = 'cx_auto_progress';
   var OPEN_DATE_KEY = 'cx_auto_progress_opened';
+  // 当日自动定位结果缓存：{ date:'YYYY-MM-DD', path, chapterNumber, dayIndex, view }
+  // 一次性 cx_bm_day 被首次渲染消费后，同日重新打开/重渲染仍能据此回到当天，
+  // 不会退回上次朗读保存的旧一天（cx_speech.day）。
+  var TARGET_KEY = 'cx_ap_target';
   var WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   var DAY_MS = 86400000;
   var homeTarget = null;
@@ -27,6 +31,7 @@
   var summarySeq = 0;
   var listeningReady = false;
   var firstOpenPending = null;
+  var targetRefreshPending = null;
 
   function getStorage() {
     try { return win.localStorage || null; } catch (e) { return null; }
@@ -134,8 +139,19 @@
     if (!st) return null;
     var normalized = normalizeConfig(cfg);
     if (!normalized) return null;
+    var prev = readConfig();
+    var changed = !prev
+      || prev.enabled !== normalized.enabled
+      || prev.path !== normalized.path
+      || prev.chapter !== normalized.chapter
+      || prev.anchorWeek !== normalized.anchorWeek;
     normalized.updatedAt = Date.now();
-    try { st.setItem(STORAGE_KEY, JSON.stringify(normalized)); } catch (e) {}
+    try {
+      st.setItem(STORAGE_KEY, JSON.stringify(normalized));
+      // 仅当开关/训练/篇目/起始周发生变化时作废旧目标缓存；
+      // 原样重存（如仅打开设置后直接保存）保留当日已解析的目标。
+      if (changed) st.removeItem(TARGET_KEY);
+    } catch (e) {}
     if (normalized.enabled) setOpenedDate(formatDate(new Date()));
     refreshSettingsSummary();
     refreshHomeCard();
@@ -145,10 +161,63 @@
   function clearConfig() {
     var st = getStorage();
     if (st) {
-      try { st.removeItem(STORAGE_KEY); } catch (e) {}
+      try {
+        st.removeItem(STORAGE_KEY);
+        st.removeItem(TARGET_KEY);
+      } catch (e) {}
     }
     refreshSettingsSummary();
     refreshHomeCard();
+  }
+
+  // 读取当日（默认今天）的自动定位结果缓存。
+  function readTodayTarget(dayKey) {
+    var st = getStorage();
+    if (!st) return null;
+    var today = dayKey || formatDate(new Date());
+    try {
+      var raw = st.getItem(TARGET_KEY);
+      if (!raw) return null;
+      var t = JSON.parse(raw);
+      if (!t || typeof t !== 'object' || t.date !== today) return null;
+      return t;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // 记录当日自动定位结果（当日重开/重渲染时 renderCx 据此回到当天）。
+  function saveTodayTarget(result, dayKey) {
+    var st = getStorage();
+    if (!st) return;
+    try {
+      if (!result || !result.path || !result.view) {
+        st.removeItem(TARGET_KEY);
+        return;
+      }
+      st.setItem(TARGET_KEY, JSON.stringify({
+        date: dayKey || formatDate(new Date()),
+        path: String(result.path),
+        chapterNumber: Number(result.chapterNumber),
+        dayIndex: typeof result.dayIndex === 'number' ? result.dayIndex : -1,
+        view: String(result.view)
+      }));
+    } catch (e) {}
+  }
+
+  // 供 renderCx 同步取回「今日自动定位的天索引」。
+  // 需同时满足：自动进度启用、训练/篇目与今日目标一致、目标视图为晨读、目标天有效。
+  // 不满足时返回 -1，调用方继续走「上次朗读的天 > 当前星期」。
+  function getTodayDayIndex(batchPath, chapterNumber, nowDate) {
+    var cfg = readConfig();
+    if (!cfg || !cfg.enabled || !cfg.path) return -1;
+    if (String(batchPath || '') !== cfg.path) return -1;
+    var target = readTodayTarget(nowDate ? formatDate(validDate(nowDate)) : null);
+    if (!target) return -1;
+    if (String(target.path) !== String(batchPath)) return -1;
+    if (Number(target.chapterNumber) !== Number(chapterNumber)) return -1;
+    if (target.view !== 'cx') return -1;
+    return (typeof target.dayIndex === 'number' && target.dayIndex >= 0) ? target.dayIndex : -1;
   }
 
   function compareEntriesAsc(a, b) {
@@ -376,16 +445,54 @@
     });
   }
 
-  function openResult(result) {
+  function openResult(result, dayKey) {
     if (!result || !result.chapter || !result.view) return false;
     if (!win.CXRouter || typeof win.CXRouter.navigate !== 'function') return false;
     prepareTargetForOpen(result);
+    // 除一次性的 cx_bm_day 外，同日目标也写入持久缓存，供当日重开/重渲染定位。
+    saveTodayTarget(result, dayKey);
     win.CXRouter.navigate(targetHash(result));
     return true;
   }
 
   function openHomeTarget() {
     openResult(homeTarget);
+  }
+
+  // 当天已记录首次打开时，仍确保「今日自动目标」缓存可用（升级当天/同日重开等场景），
+  // 只刷新缓存，不触发跳转。
+  function refreshTodayTargetIfNeeded(cfg, currentDate, today) {
+    var existing = readTodayTarget(today);
+    if (existing && String(existing.path) === cfg.path) return Promise.resolve(existing);
+    if (Object.prototype.toString.call(win.__cxHomeTrainings) !== '[object Array]') {
+      return Promise.resolve(null);
+    }
+    if (targetRefreshPending && targetRefreshPending.date === today) {
+      return targetRefreshPending.promise;
+    }
+    var promise = resolveTarget(cfg, currentDate).then(function (result) {
+      if (targetRefreshPending && targetRefreshPending.date === today) targetRefreshPending = null;
+      var latest = readConfig();
+      if (!latest || !latest.enabled || latest.path !== result.path) return null;
+      saveTodayTarget(result, today);
+      // 缓存缺失且当前正停在目标页（如升级当天）时原地重渲染，让当天内容立即生效
+      try {
+        if (win.CXRouter && typeof win.CXRouter.currentPath === 'function' &&
+            win.CXRouter.currentPath() === targetHash(result)) {
+          if (typeof win.CXRouter.navigateReplace === 'function') {
+            win.CXRouter.navigateReplace(targetHash(result));
+          } else if (typeof win.CXRouter.navigate === 'function') {
+            win.CXRouter.navigate(targetHash(result));
+          }
+        }
+      } catch (e) {}
+      return result;
+    }, function () {
+      if (targetRefreshPending && targetRefreshPending.date === today) targetRefreshPending = null;
+      return null;
+    });
+    targetRefreshPending = { date: today, promise: promise };
+    return promise;
   }
 
   // 每天首次打开 App 时，自动进入当前篇对应当天周几的内容。
@@ -395,7 +502,13 @@
     if (!win.document) return Promise.resolve(false);
     var currentDate = validDate(nowDate);
     var today = formatDate(currentDate);
-    if (getOpenedDate() === today) return Promise.resolve(false);
+    if (getOpenedDate() === today) {
+      var openedCfg = readConfig();
+      if (openedCfg && openedCfg.enabled && openedCfg.path) {
+        refreshTodayTargetIfNeeded(openedCfg, currentDate, today);
+      }
+      return Promise.resolve(false);
+    }
 
     var cfg = readConfig();
     if (!cfg || !cfg.enabled || !cfg.path) {
@@ -421,7 +534,7 @@
         setOpenedDate(today);
         return false;
       }
-      if (!openResult(result)) return false;
+      if (!openResult(result, today)) return false;
       setOpenedDate(today);
       return true;
     }, function () {
@@ -763,12 +876,14 @@
   win.CXAutoProgress = {
     STORAGE_KEY: STORAGE_KEY,
     OPEN_DATE_KEY: OPEN_DATE_KEY,
+    TARGET_KEY: TARGET_KEY,
     getConfig: readConfig,
     saveConfig: saveConfig,
     clearConfig: clearConfig,
     resolveTarget: resolveTarget,
     weekKeyOf: weekKeyOf,
     getTrainingList: getTrainingList,
+    getTodayDayIndex: getTodayDayIndex,
     maybeAutoOpenToday: maybeAutoOpenToday,
     onTrainingsReady: onTrainingsReady,
     refreshHomeCard: refreshHomeCard,

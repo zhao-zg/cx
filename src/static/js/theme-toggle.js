@@ -1383,7 +1383,17 @@
             h.push(row('首音延迟', rt.lastSpeakMs ? rt.lastSpeakMs + ' ms' : '—'));
             h.push(row('朗读请求', rt.nativeSpeakCalls != null ? esc(rt.nativeSpeakCalls) + ' 次（本次会话）' : '—'));
             // 鸿蒙 speakDirect「假成功」关键线索：直读模式 + 位置停滞
-            h.push(row('直读模式', n.isSpeakDirect === true ? badge(false, 'speakDirect（降级直读）') : (n.isSpeakDirect === false ? '否（文件播放）' : '—')));
+            var directCell;
+            if (n.isSpeakDirect === true) {
+                directCell = n.directStarted === false
+                    ? badge(false, 'speakDirect（未收到 onStart）')
+                    : badge(false, 'speakDirect（降级直读）');
+            } else if (n.isSpeakDirect === false) {
+                directCell = '否（文件播放）';
+            } else {
+                directCell = '—';
+            }
+            h.push(row('直读模式', directCell));
             h.push(row('位置推进', rt.posStalled === true
                 ? '<span style="color:var(--danger-text)">停滞（疑似假出声）</span>'
                 : (rt.posStalled === false ? '正常' : '—')));
@@ -1430,6 +1440,8 @@
                 tips.push('TTS 引擎未就绪或缺少中文语音包。请点下方「打开系统TTS设置」，确认已下载中文语音包后重试朗读。');
             } else if (rt.degraded) {
                 tips.push('当前已切换为浏览器朗读。若仍无声，请确认系统已下载中文语音包并允许本应用在后台运行。');
+            } else if (rt.posStalled === true || rt.lastDegradeReason === 'stall' || rt.lastDegradeReason === 'timeout' || !!rt.lastError) {
+                tips.push('朗读引擎已响应但未正常出声' + (rt.lastError ? '（' + rt.lastError + '）' : '') + '。请尝试：① 打开系统「文字转语音」更换其他 TTS 引擎并安装中文语音包；② 调高媒体音量后重试；③ 完全退出应用后重开。若仍无声，请复制诊断信息反馈给我们。');
             } else if (env.useNativeTTS && !rt.nativeSpeakCalls && rt.lastSpeakMs == null) {
                 tips.push('尚未进行朗读。请先点击正文中的播放按钮朗读一次，再打开本诊断查看首音延迟。');
             } else if (env.useNativeTTS && rt.nativeSpeakCalls > 0 && !rt.lastSpeakAt && !rt.degraded && !rt.nativeFailTotal) {
@@ -1489,7 +1501,7 @@
             L('最近错误', rt.lastError || '');
             L('首音延迟', rt.lastSpeakMs ? rt.lastSpeakMs + 'ms' : '');
             L('朗读请求', rt.nativeSpeakCalls != null ? rt.nativeSpeakCalls + '次' : '');
-            L('直读模式', n.isSpeakDirect === true ? 'speakDirect' : (n.isSpeakDirect === false ? '否' : ''));
+            L('直读模式', n.isSpeakDirect === true ? ('speakDirect' + (n.directStarted === false ? '（未开始）' : '')) : (n.isSpeakDirect === false ? '否' : ''));
             L('位置推进', rt.posStalled === true ? '停滞（疑似假出声）' : (rt.posStalled === false ? '正常' : ''));
             L('降级原因', rt.lastDegradeReason || '');
             L('媒体音量', n.mediaVolume || '');
