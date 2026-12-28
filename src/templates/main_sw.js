@@ -83,8 +83,15 @@ self.addEventListener('fetch', event => {
   } catch (e) {}
   const normalizedUrl = normalizeUrl(request.url);
   const path = request.url.startsWith(SCOPE) ? new URL(request.url).pathname.slice(SCOPE_PATH.length) : null;
-  // PWA 引导壳部署在 /app/（引导 SW scope），业务 SW 不得拦截
-  if (path !== null && /(^|\/)app(\/|$)/.test(path)) return;
+  // 旧 /app/ scope PWA 迁移：普通资源一律不拦截；
+  // 但旧桌面图标（start_url 仍指向 /app/）离线导航时必须给出跳回根入口的过渡页，
+  // 否则会直接走网络报 ERR_INTERNET_DISCONNECTED（根入口由本 SW 的缓存壳承接）。
+  if (path !== null && /(^|\/)app(\/|$)/.test(path)) {
+    if (request.mode === 'navigate') {
+      event.respondWith(handleLegacyAppNavigation(request));
+    }
+    return;
+  }
 
   // 版本检查不能用离线旧版本冒充当前部署。
   if (path === 'version.json') {
@@ -181,6 +188,43 @@ self.addEventListener('fetch', event => {
 // --------------------------------------------------------------------------
 // 4. 工具
 // --------------------------------------------------------------------------
+
+// 旧 /app/ scope 桌面图标的离线过渡页：保留 query 与 hash 跳回根入口。
+// 根入口的 index.html 已由本 SW 缓存在 cx-main / hot 桶中，跳转后即可离线渲染。
+function legacyAppRedirectHTML() {
+  return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta http-equiv="refresh" content="0;url=../">' +
+    '<title>正在进入…</title></head><body>' +
+    '<p style="text-align:center;margin-top:40px;font-family:sans-serif;">' +
+    '正在进入，如未自动跳转请<a id="go" href="../">点此进入</a>。</p>' +
+    '<script>(function(){var t="../"+(location.search||"")+(location.hash||"");' +
+    'try{location.replace(t);}catch(e){location.href=t;}})();</script>' +
+    '</body></html>';
+}
+
+async function handleLegacyAppNavigation(request) {
+  // 在线：保持原有行为，由服务端 /app/ 兼容页负责跳回根入口
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), CONFIG.TIMEOUT);
+  try {
+    const response = await fetch(request, { signal: controller.signal });
+    if (response && response.status < 500) return response;
+  } catch (e) {
+    // 离线/超时：走下方离线兜底
+  } finally {
+    clearTimeout(timeoutId);
+  }
+  // 优先返回已缓存的 /app/ 兼容页
+  try {
+    const cached = await caches.match(request, { ignoreSearch: true });
+    if (cached) return cached;
+  } catch (e) {}
+  return new Response(legacyAppRedirectHTML(), {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' }
+  });
+}
 
 function getOfflineHTML() {
   return `<!DOCTYPE html><html lang="zh-CN"><body><div style="text-align:center;margin-top:50px;"><h1>📱 离线状态</h1><p>当前页面尚未缓存</p><button onclick="location.reload()">刷新重试</button></div></body></html>`;

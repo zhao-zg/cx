@@ -24,7 +24,7 @@ function startWorker(entries, fetch) {
     self: { registration: { scope: origin + '/' }, addEventListener: (name, fn) => { listeners[name] = fn; } },
     caches, fetch, URL, Response, AbortController, setTimeout, clearTimeout
   });
-  return async function request(path, mode = 'same-origin') {
+  async function request(path, mode = 'same-origin') {
     const writes = [];
     let response;
     listeners.fetch({
@@ -35,7 +35,17 @@ function startWorker(entries, fetch) {
     const body = await (await response).text();
     await Promise.all(writes);
     return body;
+  }
+  request.isIntercepted = function (path, mode = 'same-origin') {
+    let intercepted = false;
+    listeners.fetch({
+      request: { url: origin + path, method: 'GET', cache: 'default', mode },
+      respondWith: promise => { intercepted = true; promise.catch(() => {}); },
+      waitUntil: () => {}
+    });
+    return intercepted;
   };
+  return request;
 }
 
 test('an existing PWA replaces stale shell files online and uses the refreshed shell offline', async () => {
@@ -66,4 +76,33 @@ test('updated named training cache wins over a stale shared copy without droppin
 
   assert.equal(await request('/2026-01/training.json'), 'new batch');
   assert.equal(await request('/2001-01/training.json'), 'history');
+});
+
+test('legacy /app/ home-screen navigation gets a root redirect page offline', async () => {
+  const request = startWorker({ 'cx-main': { [origin + '/']: 'root HTML' } }, async () => {
+    throw new Error('offline');
+  });
+
+  const body = await request('/app/#/2026-05/4/h', 'navigate');
+  assert.match(body, /url=\.\.\//);
+  assert.match(body, /location\.replace/);
+  assert.match(body, /location\.search/);
+  assert.match(body, /location\.hash/);
+});
+
+test('legacy /app/ navigation still uses the network when online', async () => {
+  let fetched = 0;
+  const request = startWorker({}, async () => {
+    fetched++;
+    return new Response('legacy compat page');
+  });
+
+  assert.equal(await request('/app/', 'navigate'), 'legacy compat page');
+  assert.equal(fetched, 1);
+});
+
+test('legacy /app/ non-navigation requests are not intercepted', () => {
+  const request = startWorker({}, async () => new Response('ok'));
+  assert.equal(request.isIntercepted('/app/sw.js', 'no-cors'), false);
+  assert.equal(request.isIntercepted('/app/', 'navigate'), true);
 });
