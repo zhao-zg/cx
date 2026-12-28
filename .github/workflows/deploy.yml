@@ -37,6 +37,8 @@ on:
       - 'tools/**'
       - 'package.json'
       - 'requirements.txt'
+      - 'changelog.json'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 # ════════════════════════════════════════════════════════════════════════
@@ -146,61 +148,101 @@ jobs:
             exit 1
           fi
 
-      - name: 从 GitHub Release 下载 APK
+      - name: 从 GitHub Release 下载当前版本 APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        timeout-minutes: 15
         run: |
-          echo "🔍 从 GitHub Release 获取最新 APK..."
+          echo "🔍 获取当前版本对应的 Release APK..."
 
-          # 获取最新 Release 信息
-          RELEASE_INFO=$(curl -sf "https://api.github.com/repos/zhao-zg/cx/releases/latest" || echo "{}")
+          APP_VERSION=$(python3 -c "import json; print(json.load(open('app_config.json', encoding='utf-8'))['version'])")
+          if [ -z "$APP_VERSION" ]; then
+            echo "❌ 无法从 app_config.json 读取版本号"
+            exit 1
+          fi
+          APK_NAME="TeHui-v${APP_VERSION}.apk"
+          TAG="v${APP_VERSION}"
+          echo "   版本: $APP_VERSION"
+          echo "   Tag: $TAG"
+          echo "   APK: $APK_NAME"
 
-          if [ "$RELEASE_INFO" = "{}" ]; then
-            echo "ℹ️ 没有找到 Release"
-            exit 0
+          # 使用带 Token 的 API 避免匿名限流；按当前版本号定位 Release，而不是 releases/latest
+          # （版本提交触发部署时，releases/latest 可能仍是上一个版本）。
+          # 版本提交会同时打 tag 由 Android CI 构建同名 APK；APK 尚未上传完成时轮询等待。
+          API_URL="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}"
+          APK_URL=""
+          APK_SIZE=""
+          APK_DIGEST=""
+          CODE=""
+          for i in $(seq 1 60); do
+            RESP=$(curl -sS -w '\n%{http_code}' \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "$API_URL" || true)
+            CODE=$(printf '%s' "$RESP" | tail -n1)
+            BODY=$(printf '%s' "$RESP" | sed '$d')
+            if [ "$CODE" = "200" ]; then
+              APK_URL=$(printf '%s' "$BODY" | jq -r --arg name "$APK_NAME" '.assets[]? | select(.name == $name) | .browser_download_url // empty' | head -n1)
+              APK_SIZE=$(printf '%s' "$BODY" | jq -r --arg name "$APK_NAME" '.assets[]? | select(.name == $name) | .size // empty' | head -n1)
+              APK_DIGEST=$(printf '%s' "$BODY" | jq -r --arg name "$APK_NAME" '.assets[]? | select(.name == $name) | .digest // empty' | head -n1)
+            elif [ "$CODE" != "404" ] && [ -n "$CODE" ]; then
+              echo "⚠️ 查询 Release 失败（HTTP $CODE），稍后重试"
+            fi
+            if [ -n "$APK_URL" ] && [ "$APK_URL" != "null" ]; then
+              echo "✓ 找到 Release APK: $APK_NAME (${APK_SIZE} bytes)"
+              break
+            fi
+            if [ "$i" -eq 1 ]; then
+              echo "⏳ Release $TAG 或其 APK 尚未就绪（HTTP $CODE），等待中..."
+            fi
+            sleep 10
+          done
+
+          if [ -z "$APK_URL" ] || [ "$APK_URL" = "null" ]; then
+            echo "❌ 等待超时：Release $TAG 中没有 $APK_NAME，终止部署（避免发布缺少 APK 的站点）"
+            exit 1
           fi
 
-          # 提取 APK 信息
-          APK_URL=$(echo "$RELEASE_INFO" | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url // empty')
-          APK_NAME=$(echo "$RELEASE_INFO" | jq -r '.assets[] | select(.name | endswith(".apk")) | .name // empty')
-          APK_SIZE=$(echo "$RELEASE_INFO" | jq -r '.assets[] | select(.name | endswith(".apk")) | .size // empty')
-          APK_VERSION=$(echo "$RELEASE_INFO" | jq -r '.tag_name // empty' | sed 's/^v//')
+          echo "📥 下载 APK: $APK_NAME"
+          echo "   大小: $APK_SIZE bytes"
+          echo "   URL: $APK_URL"
+          curl -fsSL --retry 3 --retry-delay 5 -o "output/$APK_NAME" "$APK_URL"
 
-          if [ -n "$APK_URL" ] && [ "$APK_URL" != "null" ]; then
-            echo "📥 下载 APK: $APK_NAME"
-            echo "   版本: $APK_VERSION"
-            echo "   大小: $APK_SIZE bytes"
-            echo "   URL: $APK_URL"
+          DOWNLOADED_SIZE=$(stat -c%s "output/$APK_NAME")
+          if [ -n "$APK_SIZE" ] && [ "$APK_SIZE" != "null" ] && [ "$DOWNLOADED_SIZE" != "$APK_SIZE" ]; then
+            echo "❌ APK 大小不符：下载 $DOWNLOADED_SIZE 字节，Release 声明 $APK_SIZE 字节"
+            exit 1
+          fi
+          # 文件头必须是 ZIP（PK\x03\x04），防止把 HTML 错误页当作 APK 发布
+          MAGIC=$(head -c 4 "output/$APK_NAME" | od -An -tx1 | tr -d ' \n')
+          if [ "$MAGIC" != "504b0304" ]; then
+            echo "❌ 下载内容不是有效 APK（文件头: $MAGIC）"
+            exit 1
+          fi
+          if [ -n "$APK_DIGEST" ] && [ "$APK_DIGEST" != "null" ]; then
+            EXPECTED_SHA=${APK_DIGEST#sha256:}
+            ACTUAL_SHA=$(sha256sum "output/$APK_NAME" | awk '{print $1}')
+            if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+              echo "❌ APK sha256 校验失败：$ACTUAL_SHA != $EXPECTED_SHA"
+              exit 1
+            fi
+          fi
+          echo "✓ APK 下载并校验成功: $APK_NAME ($DOWNLOADED_SIZE bytes)"
 
-            if curl -sfL -o "output/$APK_NAME" "$APK_URL"; then
-              DOWNLOADED_SIZE=$(stat -c%s "output/$APK_NAME" 2>/dev/null || echo "0")
-              echo "✓ APK 下载成功: $APK_NAME ($DOWNLOADED_SIZE bytes)"
-
-              # 更新 version.json 添加 APK 信息
-              if [ -f output/version.json ]; then
-                python3 << PYTHON_EOF
-          import json
-
+          # 更新 version.json 添加 APK 信息（apk_size 让客户端能识别被错误返回的 HTML 页面）
+          python3 - "$APK_NAME" "$APP_VERSION" "$DOWNLOADED_SIZE" <<'PYTHON_EOF'
+          import json, sys
+          apk_name, apk_version, apk_size = sys.argv[1], sys.argv[2], int(sys.argv[3])
           with open('output/version.json', 'r', encoding='utf-8') as f:
               data = json.load(f)
-
-          data['apk_file'] = '$APK_NAME'
-          data['apk_version'] = '$APK_VERSION'
-          data['apk_size'] = $DOWNLOADED_SIZE
-
+          data['apk_file'] = apk_name
+          data['apk_version'] = apk_version
+          data['apk_size'] = apk_size
           with open('output/version.json', 'w', encoding='utf-8') as f:
               json.dump(data, f, ensure_ascii=False, indent=2)
-
-          print('✓ version.json 已更新')
-          print(f'  APK: $APK_NAME')
-          print(f'  版本: $APK_VERSION')
-          print(f'  大小: $DOWNLOADED_SIZE bytes')
+          print('version.json updated: apk=%s version=%s size=%d bytes' % (apk_name, apk_version, apk_size))
           PYTHON_EOF
-              fi
-            else
-              echo "⚠️ APK 下载失败"
-            fi
-          else
-            echo "ℹ️ Release 中没有 APK 文件"
-          fi
+          cat output/version.json | head -5
 
       - name: 记录构建元信息
         id: meta
