@@ -25,27 +25,39 @@ def _media(block_id, block_type, file_id, filename):
 
 
 class ExcludeDefaultMediaTests(unittest.TestCase):
-    def test_video_audio_excluded_by_default(self):
-        docs = [{'doc_type': 'video', 'filename': 'a.mp4'},
-                {'doc_type': 'audio', 'filename': 'b.mp3'},
-                {'doc_type': 'pdf', 'filename': 'c.pdf'},
-                {'doc_type': 'doc', 'filename': 'd.docx'}]
+    def test_unused_media_excluded_by_default(self):
+        docs = [{'doc_type': t, 'filename': f'x.{t}'} for t in
+                ('video', 'audio', 'ppt', 'pdf', 'image', 'doc')]
+        docs += [{'doc_type': t, 'filename': f'x.{t}'} for t in
+                 ('epub', 'zip', '晨兴pdf', '晨兴', '经文', '听抄', 'pdb')]
         kept = down_resource.exclude_docs_by_default(docs, [])
-        self.assertEqual([d['doc_type'] for d in kept], ['pdf', 'doc'])
+        self.assertEqual([d['doc_type'] for d in kept],
+                         ['epub', 'zip', '晨兴pdf', '晨兴', '经文', '听抄', 'pdb'])
 
     def test_explicit_only_video_keeps_video(self):
         docs = [{'doc_type': 'video', 'filename': 'a.mp4'},
                 {'doc_type': 'audio', 'filename': 'b.mp3'},
                 {'doc_type': 'pdf', 'filename': 'c.pdf'}]
         kept = down_resource.exclude_docs_by_default(docs, ['video'])
-        self.assertIs(kept, docs)
+        self.assertEqual([d['doc_type'] for d in kept], ['video'])
+
+    def test_explicit_only_pdf_keeps_only_pdf(self):
+        docs = [{'doc_type': 'video', 'filename': 'a.mp4'},
+                {'doc_type': 'audio', 'filename': 'b.mp3'},
+                {'doc_type': 'pdf', 'filename': 'c.pdf'},
+                {'doc_type': 'image', 'filename': 'd.png'},
+                {'doc_type': 'doc', 'filename': 'e.docx'}]
+        kept = down_resource.exclude_docs_by_default(docs, ['pdf'])
+        self.assertEqual([d['doc_type'] for d in kept], ['pdf'])
 
     def test_only_non_media_still_excludes_other_media(self):
         docs = [{'doc_type': 'video', 'filename': 'a.mp4'},
                 {'doc_type': 'audio', 'filename': 'b.mp3'},
-                {'doc_type': 'pdf', 'filename': 'c.pdf'}]
-        kept = down_resource.exclude_docs_by_default(docs, ['pdf'])
-        self.assertEqual([d['doc_type'] for d in kept], ['pdf'])
+                {'doc_type': 'pdf', 'filename': 'c.pdf'},
+                {'doc_type': 'doc', 'filename': 'd.docx'},
+                {'doc_type': 'epub', 'filename': 'e.epub'}]
+        kept = down_resource.exclude_docs_by_default(docs, ['epub'])
+        self.assertEqual([d['doc_type'] for d in kept], ['epub'])
 
 
 class SubPageDedupAndCacheTests(unittest.TestCase):

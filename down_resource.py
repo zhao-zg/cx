@@ -50,8 +50,10 @@ MIN_TRAINING_MONTH = 4
 MEDIA_EXTENSIONS = ('.pptx', '.ppt', '.mp4', '.mp3', '.png', '.jpg', '.jpeg', '.webp', '.pdf', '.docx', '.doc')
 # 新增 doc_type 集合（与 documents/aggregated 初始化、type_labels、--only 帮助文本保持同步）
 MEDIA_DOC_TYPES = ('ppt', 'pdf', 'video', 'audio', 'image', 'doc')
-# 自动下载默认排除的大体积音视频类型（不入库；用户显式 --only video/audio 时仍可下载）
-DEFAULT_EXCLUDED_DOC_TYPES = ('video', 'audio')
+# 自动下载默认排除站点生成不消费的资源类型（不入库；用户显式 --only 指定时仍可下载）：
+# 音视频体积大；ppt/pdf/图片/collection 行 Word 仅作原文素材，生成器不读取，
+# 且 collection 行 Word 与既有文档同名时（如 经文.docx）会覆盖批次目录中的标准文档
+DEFAULT_EXCLUDED_DOC_TYPES = ('video', 'audio', 'ppt', 'pdf', 'image', 'doc')
 # 已存在且超过该大小的文件跳过重复下载 MD5 校验（避免每次全量重下大文件）
 MAX_MD5_RECHECK_BYTES = 2 * 1024 * 1024
 # 子页下钻请求间隔（秒）；429 由 load_page_blocks 指数退避兜底
@@ -1779,11 +1781,12 @@ def download_motto_image(session: requests.Session, motto_page: Dict[str, str], 
 
 
 def exclude_docs_by_default(docs: List[Dict[str, Any]], only_types: Sequence[str]) -> List[Dict[str, Any]]:
-    """默认排除大体积音视频；用户显式 --only video/audio 时保留其下载。"""
+    """默认排除站点生成不消费的资源类型；用户显式 --only 指定某类型时保留该类型。"""
     explicitly_requested = {t.strip() for t in only_types if t.strip()}
-    if explicitly_requested & set(DEFAULT_EXCLUDED_DOC_TYPES):
+    excluded = set(DEFAULT_EXCLUDED_DOC_TYPES) - explicitly_requested
+    if not excluded:
         return docs
-    return [d for d in docs if d.get('doc_type') not in DEFAULT_EXCLUDED_DOC_TYPES]
+    return [d for d in docs if d.get('doc_type') not in excluded]
 
 
 def filter_docs_by_type(all_docs: List[Dict[str, Any]], only_types: Sequence[str]) -> List[Dict[str, Any]]:
@@ -2362,8 +2365,8 @@ def main() -> None:
     elif args.only_row:
         print(f'目标: 只下载 collection 数据库中标题含「{args.only_row}」的行（打包文件，不含媒体）')
     else:
-        print('目标: 下载训练资源（Word文档 + PDB + 标语诗歌图片 + 媒体资源）')
-        print('类型: 经文、听抄、晨兴、PDB、标语诗歌、ppt/pdf/video/audio/image/doc（collection 行）')
+        print('目标: 下载训练资源（Word文档 + PDB + EPUB + 标语诗歌图片；默认跳过 ppt/pdf/图片/Word/音视频）')
+        print('类型: 经文、听抄、晨兴、晨兴pdf、PDB、EPUB、ZIP、标语诗歌（媒体类型需显式 --only 才下载）')
     if args.dry_run:
         print('模式: DRY-RUN（只扫描，不下载）')
     print('=' * 80)
@@ -2391,12 +2394,13 @@ def main() -> None:
         if args.only:
             dropped = len(all_docs) - len(filtered)
             print(f"[ONLY] 类型过滤: {len(all_docs)} -> {len(filtered)} 个（跳过 {dropped} 个其他类型）")
-        # 自动下载默认排除视频/音频（仓库不保存媒体文件，避免每次白下载/点击超时）
+        # 自动下载默认排除站点生成不消费的媒体/文档类型（仓库不保存，避免每次白下载）
         before_exclude = len(filtered)
         filtered = exclude_docs_by_default(filtered, args.only)
         if len(filtered) != before_exclude:
-            print(f"[SKIP] 默认排除视频/音频: 跳过 {before_exclude - len(filtered)} 个"
-                  f"（如需下载请显式使用 --only video/audio）")
+            print(f"[SKIP] 默认排除未使用资源类型（{'/'.join(DEFAULT_EXCLUDED_DOC_TYPES)}）: "
+                  f"跳过 {before_exclude - len(filtered)} 个"
+                  f"（如需下载请显式使用 --only TYPE）")
         if args.dry_run:
             print(f"\n[DRY-RUN] 共找到 {len(filtered)} 个待下载文档:")
             for doc in filtered[:20]:
