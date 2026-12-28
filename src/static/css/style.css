@@ -1691,8 +1691,8 @@ body{font-family:'CXSysFont',"Noto Sans SC",system-ui,-apple-system,BlinkMacSyst
 /* ── 负担应用页签（独立视图，抓取自 Notion，仅供参考）──────────────── */
 .burden-page{box-sizing:border-box}
 .content .burden-page{padding:0;margin:0;max-width:none}
-.burden-page .page-navigation{margin-top:2px}
-.burden-page .burden-content{margin-top:4px}
+/* 页签栏与正文上间距沿用其它视图的 .content 规则（16px / 14px），不再单独上移 */
+.burden-page .burden-content{margin-top:14px}
 .burden-page .burden-notice{
     margin:4px 0 16px;
     padding:8px 12px;
