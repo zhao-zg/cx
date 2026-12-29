@@ -163,6 +163,19 @@ def copy_functions(output_dir):
         print(f'✓ 伪装拦截 Functions 已复制到 output/functions/（{copied} 个文件）')
 
 
+def dev_channel_remote_cfg_b64(remote_servers):
+    """生成开发版通道地址配置 BASE64(JSON)（与其余地址同走 remote-config 的 _d/base64 + CI 混淆通道）。"""
+    try:
+        _root = os.path.dirname(os.path.abspath(__file__))
+        if _root not in sys.path:
+            sys.path.insert(0, _root)
+        from scripts.dev_channel import dev_channel_config_enc
+        return dev_channel_config_enc('cx', (remote_servers or {}).get('github_mirrors', []))
+    except Exception as e:
+        print(f"⚠ 开发版通道配置生成失败（已跳过）: {e}")
+        return ''
+
+
 def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, sponsor_show_minutes=5, sponsor_links=None, sponsor_images=None, sponsor_schedule=None, use_outline_fallback=False, usage_stats=None):
     """从配置生成 remote-config.js（URL 以 base64 存储，运行时 atob() 解码）"""
     def b64(s):
@@ -210,6 +223,9 @@ def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, 
             usage_stats_remote_config(usage_stats),
             ensure_ascii=False, separators=(',', ':'))
 
+    # 开发版通道地址配置：BASE64(JSON) 字符串，后续经 CI 混淆（RC4 字符串/控制流等）与既有地址同等保护
+    dev_cfg = dev_channel_remote_cfg_b64(remote_servers)
+
     js = (
         "(function(){"
         # _d: base64 → UTF-8 文本。atob 仅能解码 latin1，中文文本（如 sponsor text）
@@ -227,6 +243,7 @@ def generate_remote_config_js(remote_servers, output_dir, sponsor_enabled=True, 
         f"sponsorImages:{imgs_js},"
         f"sponsorSchedule:{schedule_js},"
         f"useOutlineFallback:{outline_fallback_js}"
+        + (f",devCfg:'{dev_cfg}'" if dev_cfg else '')
         + usage_js
         + "};})();"
     )
