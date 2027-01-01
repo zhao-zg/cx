@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "app": "cx",
+  "version": "1.8.1004-dev.4.59caacc9",
+  "baseLine": "1.8",
+  "builtAt": "2027-01-01T03:08:52Z",
+  "manifest": {
+    "file": "hot/manifest.json",
+    "sha256": "53b9aeeccc950dcf028005b4dd9a468dd06161eb2eaa9359012b95d82e608207",
+    "size": 20544
+  },
+  "channel": "dev",
+  "buildId": 4,
+  "commit": "59caacc9"
+}
