@@ -1,45 +1,8 @@
 name: 构建并部署到 Cloudflare Pages 和 GitHub Pages
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'resource/**'
-      - 'functions/**'
-      - 'src/generator.py'
-      - 'src/models.py'
-      - 'src/parser.py'
-      - 'src/parser_improved.py'
-      - 'src/templates/base.html'
-      - 'src/templates/index.html'
-      - 'src/templates/main_*.html'
-      - 'src/templates/main_*.js'
-      - 'src/templates/main_*.json'
-      - 'src/templates/morning_revival.html'
-      - 'src/templates/outline.html'
-      - 'src/templates/scripture.html'
-      - 'src/templates/details.html'
-      - 'src/templates/hymn.html'
-      - 'src/templates/message.html'
-      - 'src/templates/ministry.html'
-      - 'src/templates/page_navigation.html'
-      - 'src/templates/motto.html'
-      - 'src/templates/motto_song.html'
-      - 'src/static/**'
-      - 'src/boot/**'
-      - 'src/templates/_headers'
-      - 'scripts/**'
-      - 'main.py'
-      - 'config.yaml'
-      - 'app_config.json'
-      - 'generate_version.py'
-      - 'tools/**'
-      - 'package.json'
-      - 'requirements.txt'
-      - 'changelog.json'
-      - '.github/workflows/deploy.yml'
-  workflow_dispatch:
+  # 仅供正式 Release 成功后调用，检出同一标签提交。
+  workflow_call:
 
 # ════════════════════════════════════════════════════════════════════════
 # 多 Cloudflare 账户容灾部署 — 全自动
@@ -167,7 +130,7 @@ jobs:
           echo "   APK: $APK_NAME"
 
           # 使用带 Token 的 API 避免匿名限流；按当前版本号定位 Release，而不是 releases/latest
-          # （版本提交触发部署时，releases/latest 可能仍是上一个版本）。
+          # （避免并发发布时混用不同版本的 APK）。
           # 版本提交会同时打 tag 由 Android CI 构建同名 APK；APK 尚未上传完成时轮询等待。
           API_URL="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}"
           APK_URL=""
@@ -417,7 +380,7 @@ jobs:
           path: output/
 
       - name: 部署到 GitHub Pages
-        uses: peaceiris/actions-gh-pages@v3
+        uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./output

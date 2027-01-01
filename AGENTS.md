@@ -4,6 +4,8 @@
 **Branch:** main (zhao-zg/cx)
 
 ## OVERVIEW
+
+普通分支推送不发布。开发版仅通过 `dev-build.bat` 或手动运行 `dev-build.yml` 发布（`web` 热更、`apk` 安装包、`both` 两者）。正式版仅通过 `release.bat` 推送版本标签，签名 APK 发布成功后再部署同一提交的站点与热更。
 Word 文档（.docx）/ TXT 文件 → 静态 HTML 网站生成器，兼安卓 PWA/APK 打包。Python 3 后端 + Jinja2 模板 + Capacitor 6 Android 壳，部署到 Cloudflare Pages。
 
 **数据流水线：**
