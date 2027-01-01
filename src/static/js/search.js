@@ -37,6 +37,8 @@
     _resultsEl: null,
     _countEl: null,
     _debounceTimer: null,
+    _opener: null,
+    _requestId: 0,
     _inBackStack: false,
     _lockCleanup: null,
     // 分类多选过滤：空数组 = 不过滤（全部）；仅存 'h'/'cv'/'cx'/'zs'/'sc'
@@ -550,12 +552,7 @@
         // SPA 模式：用 discard() 丢弃搜索的 pushState 占位（不调 history.back() 不增 _skip），
         // 再用 navigateReplace 把该 history 条目原地替换为目标章节（不新增历史条目）。
         // 这样 backStack._stack 干净、_skip 为 0，弹框 history.back() 可正常消费。
-        if (this._modal) this._modal.classList.remove('active');
-        if (this._lockCleanup) { this._lockCleanup(); this._lockCleanup = null; }
-        if (this._inBackStack && win.CX && win.CX.backStack) {
-          win.CX.backStack.discard();
-          this._inBackStack = false;
-        }
+        this.close('navigate');
         win.CXRouter.navigateReplace(entry.url);
       } else {
         var root = (win.CX_ROOT !== undefined ? win.CX_ROOT : './');
@@ -815,54 +812,67 @@
 
     open: function () {
       if (!this._modal) this._buildUI();
+      if (this._modal.classList.contains('active')) return;
+      this._opener = document.activeElement;
       this._modal.classList.add('active');
       var self = this;
       // 防触摸滚动穿透到下层页面
       if (win.CX && win.CX.lockOverlayScroll && !this._lockCleanup) {
         this._lockCleanup = win.CX.lockOverlayScroll(this._modal, function () { self.close(); });
       }
-      // 等 DOM 渲染完再 focus（避免 iOS 键盘弹出时滚动问题）
-      setTimeout(function () { self._input.focus(); }, 50);
-    
-      if (!this._inBackStack && win.CX && win.CX.backStack) {
-        win.CX.backStack.push(function () { self.close(); });
+      if (win.CX && win.CX.backStack) {
+        // popstate 已取出当前回调，不能再 pop 下层弹框。
+        win.CX.backStack.push(function () { self.close('back'); });
         this._inBackStack = true;
       }
-    
-      // 确保 trainings.json 已加载（建立版本表和搜索队列）
-      this._ensureTrainings().then(function () {
-        if (self._input.value.trim()) self._doSearch(self._input.value);
-      });
+      this._fitViewport();
+      (win.visualViewport || win).addEventListener('resize', this._fitViewport);
+      if (win.visualViewport) win.visualViewport.addEventListener('scroll', this._fitViewport);
+      this._input.focus({ preventScroll: true });
+      this._doSearch(this._input.value);
+      if (!this._input.value.trim()) this._ensureTrainings();
     },
 
-    close: function () {
+    close: function (reason) {
       if (!this._modal || !this._modal.classList.contains('active')) return;
+      clearTimeout(this._debounceTimer);
+      this._requestId++;
       this._modal.classList.remove('active');
+      (win.visualViewport || win).removeEventListener('resize', this._fitViewport);
+      if (win.visualViewport) win.visualViewport.removeEventListener('scroll', this._fitViewport);
       // 释放触摸滚动锁
       if (this._lockCleanup) { this._lockCleanup(); this._lockCleanup = null; }
       if (this._inBackStack && win.CX && win.CX.backStack) {
-        win.CX.backStack.pop();
-        this._inBackStack = false;
+        if (reason === 'navigate') win.CX.backStack.discard();
+        else if (reason !== 'back') win.CX.backStack.pop();
       }
+      this._inBackStack = false;
+      var opener = this._opener;
+      this._opener = null;
+      if (reason !== 'navigate' && opener && opener.isConnected) opener.focus({ preventScroll: true });
     },
 
     // ── 执行搜索 ─────────────────────────────────────────────────────────
 
     _doSearch: function (query) {
       var self = this;
+      var requestId = ++this._requestId;
       var q = query.trim();
+      // 防抖期间若已 Tab 到旧结果，列表刷新前先把焦点送回输入框。
+      if (this._resultsEl.contains(document.activeElement)) this._input.focus();
+      this._resultsEl.innerHTML = '';
       if (!q) {
-        this._countEl.textContent = '';
-        this._resultsEl.innerHTML = '';
+        this._countEl.textContent = '分类可多选，多个关键词用空格分隔';
         return;
       }
       this._currentQuery = q;
       this._queueOffset = 0;
       this._countEl.textContent = '搜索中…';
-      this._resultsEl.innerHTML = '';
       this._ensureTrainings().then(function () {
+        if (requestId !== self._requestId) return;
         return self._loadUntilEnoughResults(0, self.SEARCH_BATCH_SIZE, q);
       }).then(function (loaded) {
+        if (requestId !== self._requestId) return;
         self._queueOffset = loaded.newOffset;
         var terms = q.toLowerCase().split(/\s+/).filter(Boolean);
         var result = self.search(q, loaded.entries);
@@ -881,6 +891,7 @@
           self._resultsEl.appendChild(self._buildLoadMoreTrainingsBtn(remaining));
         }
       }).catch(function () {
+        if (requestId !== self._requestId) return;
         self._countEl.textContent = '搜索加载失败，请重试';
       });
     },
@@ -889,16 +900,16 @@
     _buildItem: function (entry, terms, query) {
       var TYPE_ICON = { h: 'headphones', cx: 'sunrise', cv: 'list', zs: 'file-text', sc: 'book' };
       var self = this;
-      var item = document.createElement('div');
+      // 原生按钮同时支持 Tab、Enter、空格和触屏，不再额外模拟键盘点击。
+      var item = document.createElement('button');
+      item.type = 'button';
       item.className = 'cx-search-item';
       var icon = window.CX_ICON ? window.CX_ICON(TYPE_ICON[entry.type] || 'file-text') : '';
       item.innerHTML =
-        '<div class="cx-search-item-meta">' + icon + '<span>第' + entry.chapter + '篇 &middot; ' + esc(entry.type_label) + '</span></div>' +
-        '<div class="cx-search-item-title">' + esc(entry.chapter_title) + '</div>' +
-        '<div class="cx-search-item-snippet">' + self.extractSnippet(entry.text, terms) + '</div>';
-      item.addEventListener('click', (function (e) {
-        return function () { self.navigateTo(e, query); };
-      })(entry));
+        '<span class="cx-search-item-meta">' + icon + '<span>第' + entry.chapter + '篇 &middot; ' + esc(entry.type_label) + '</span></span>' +
+        '<span class="cx-search-item-title">' + esc(entry.chapter_title) + '</span>' +
+        '<span class="cx-search-item-snippet">' + self.extractSnippet(entry.text, terms) + '</span>';
+      item.addEventListener('click', function () { self.navigateTo(entry, query); });
       return item;
     },
 
@@ -908,7 +919,7 @@
       var self = this;
       var frag = document.createDocumentFragment();
       groups.forEach(function (group) {
-        var grp = document.createElement('div');
+        var grp = document.createElement('h2');
         grp.className = 'cx-search-group' + (group.isCurrent ? ' cx-search-group--current' : '');
         grp.innerHTML = esc(group.training) + (group.isCurrent ? '<span class="cx-search-current">当前训练</span>' : '');
         frag.appendChild(grp);
@@ -953,11 +964,12 @@
         }
         group.shownCount = end;
         var newRemaining = group.allEntries.length - group.shownCount;
+        var firstNew = frag.firstChild;
+        btn.parentNode.insertBefore(frag, btn);
+        if (document.activeElement === btn && firstNew) firstNew.focus();
         if (newRemaining > 0) {
           btn.textContent = '显示更多（还有 ' + newRemaining + ' 条）';
-          btn.parentNode.insertBefore(frag, btn);
         } else {
-          btn.parentNode.insertBefore(frag, btn);
           btn.parentNode.removeChild(btn);
         }
       });
@@ -969,8 +981,11 @@
 
     _appendMoreTrainings: function (btn) {
       var self = this;
-      btn.disabled = true;
+      // 加载期间保留键盘焦点，完成时只在用户未离开按钮时移交。
+      if (btn.getAttribute('aria-disabled') === 'true') return;
+      btn.setAttribute('aria-disabled', 'true');
       btn.textContent = '加载中…';
+      var requestId = this._requestId;
       var q = this._currentQuery;
       var off = this._queueOffset;
       var totalGroups = 0;
@@ -981,10 +996,16 @@
         if (off >= self._searchQueue.length || totalGroups >= MIN_GROUPS) {
           // 队列耗尽或已收集足够分组
           self._queueOffset = off;
+          if (document.activeElement === btn) {
+            var heading = btn.nextElementSibling;
+            var next = (heading && heading.nextElementSibling) || btn.previousElementSibling || self._input;
+            next.focus();
+          }
           if (btn.parentNode) btn.parentNode.removeChild(btn);
           if (totalGroups === 0) {
             var tip = document.createElement('div');
             tip.className = 'cx-search-more';
+            tip.setAttribute('role', 'status');
             tip.textContent = '其余训练无匹配结果';
             self._resultsEl.appendChild(tip);
             setTimeout(function () { if (tip.parentNode) tip.parentNode.removeChild(tip); }, 2500);
@@ -997,6 +1018,7 @@
           return;
         }
         self._loadBatch(off).then(function () {
+          if (requestId !== self._requestId) return;
           var paths = self._searchQueue.slice(off, off + self.SEARCH_BATCH_SIZE);
           var batchEntries = [];
           paths.forEach(function (p) {
@@ -1030,60 +1052,71 @@
     },
 
     _buildUI: function () {
-      // 注入 CSS
+      // 面板内的间距用作用域选择器，避免经典版 html[data-ui-style] * 的 reset 覆盖。
       var style = document.createElement('style');
       style.textContent = [
-        '#cx-search-modal{display:none;position:fixed;inset:0;z-index:2000;flex-direction:column;align-items:center;justify-content:flex-start;padding:52px 12px 12px}',
+        '#cx-search-modal{--search-top:52px;--search-gap:12px;display:none;position:fixed;inset:0 0 auto;z-index:2000;height:100vh;height:100dvh;flex-direction:column;align-items:center;padding:var(--search-top) var(--search-gap);padding:max(var(--search-top),env(safe-area-inset-top,0px)) max(var(--search-gap),env(safe-area-inset-right,0px)) max(var(--search-gap),env(safe-area-inset-bottom,0px)) max(var(--search-gap),env(safe-area-inset-left,0px));overscroll-behavior:contain}',
         '#cx-search-modal.active{display:flex}',
         '.cx-search-overlay{position:fixed;inset:0;background:var(--overlay-strong,rgba(0,0,0,.45));z-index:0}',
-        '.cx-search-panel{position:relative;z-index:1;background:var(--surface,#fff);display:flex;flex-direction:column;width:100%;max-width:640px;border:1px solid var(--border);border-radius:16px;box-shadow:var(--panel-shadow);overflow:hidden;animation:cxSrSlide .2s ease;max-height:calc(100vh - 100px);max-height:calc(100dvh - 100px);overscroll-behavior:contain}',
+        '.cx-search-panel{position:relative;z-index:1;background:var(--surface,#fff);display:flex;flex-direction:column;width:100%;max-width:640px;max-height:100%;border:1px solid var(--border);border-radius:16px;box-shadow:var(--panel-shadow);overflow-y:auto;animation:cxSrSlide .2s ease;overscroll-behavior:contain}',
         '@keyframes cxSrSlide{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:translateY(0)}}',
-        '.cx-search-header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border,#e0e0e0)}',
+        '#cx-search-modal .cx-search-header{display:flex;flex:none;align-items:center;gap:6px;padding:10px 8px 0 12px}',
         '#cx-search-input{flex:1;min-width:0;height:44px;font:inherit;font-size:16px;background:var(--surface-alt,#f5f5f5);color:var(--text,inherit);border:1px solid var(--border,#ddd);border-radius:10px;padding:7px 12px;outline:none;-webkit-appearance:none;transition:border-color .18s ease,box-shadow .18s ease}',
         '#cx-search-input:focus{border-color:var(--brand,#4a90d9);box-shadow:0 0 0 2px var(--interactive-soft-border)}',
-        '.cx-search-close{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:34px;height:34px;background:transparent;border:none;border-radius:8px;color:var(--text-muted,#999);cursor:pointer;padding:0;line-height:1;-webkit-tap-highlight-color:transparent;transition:background-color .18s ease,color .18s ease}',
+        '#cx-search-modal button:focus-visible{outline:2px solid var(--brand);outline-offset:-3px}',
+        '.cx-search-close{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:44px;height:44px;background:transparent;border:none;border-radius:8px;color:var(--text-soft,#555);cursor:pointer;padding:0;line-height:1}',
         '.cx-search-close:hover{background:var(--interactive-soft-bg);color:var(--text)}',
-        '.cx-search-close .cx-icon{width:17px;height:17px}',
-        '#cx-search-count{padding:7px 14px 5px;font-size:12px;color:var(--text-muted,#999);min-height:24px}',
-        '#cx-search-results{overflow-y:auto;flex:1;min-height:80px;padding-bottom:16px;overscroll-behavior:contain}',
-        '.cx-search-group{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:10px 14px 7px;font-size:12px;font-weight:600;color:var(--text-muted);border-bottom:1px solid var(--border,#e0e0e0);background:var(--surface,#f9f9f9)}',
-        '.cx-search-group--current{color:var(--heading,#222)}',
-        '.cx-search-current{display:inline-flex;align-items:center;margin-left:auto;padding:1px 7px;border-radius:999px;background:var(--interactive-soft-bg,#eef4ff);color:var(--brand);font-size:10px;font-weight:600}',
-        '.cx-search-item{padding:11px 14px;border-bottom:1px solid var(--border,#f0f0f0);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .12s}',
-        '.cx-search-item:active{background:var(--interactive-soft-bg)}',
-        '.cx-search-item-meta{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-muted,#999);margin-bottom:4px}',
-        '.cx-search-item-meta .cx-icon{width:13px;height:13px;flex:0 0 auto}',
-        '.cx-search-item-title{font-size:14px;font-weight:600;color:var(--heading,inherit);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-        '.cx-search-item-snippet{font-size:13px;color:var(--text,#555);line-height:1.6}',
-        '.cx-search-item-snippet mark{background:var(--interactive-soft-bg);color:var(--heading);border-radius:3px;padding:0 2px}',
-        '.cx-search-more{padding:7px 13px;font-size:12px;color:var(--text-muted,#999);background:var(--surface-alt,#f9f9f9);border-bottom:1px solid var(--border,#f0f0f0);font-style:italic}',
-        '.cx-search-more--btn{width:100%;text-align:center;cursor:pointer;border:none;color:var(--brand,#4a90d9);font-style:normal;font-weight:600;-webkit-tap-highlight-color:transparent}',
-        '.cx-search-more--btn:active{background:var(--nav-hover,rgba(0,0,0,.05))}',
+        '.cx-search-close .cx-icon{width:20px;height:20px}',
+        '#cx-search-count{flex:none;padding:7px 12px 9px;font-size:13px;line-height:1.5;color:var(--text-soft,#555)}',
+        '#cx-search-results{overflow-y:auto;flex:1 1 auto;min-height:0;scroll-padding-top:42px;overscroll-behavior:contain}',
+        '#cx-search-modal .cx-search-group{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:0;padding:8px 14px;font-size:13px;font-weight:600;color:var(--text-soft);overflow-wrap:anywhere;background:var(--surface-alt,#f9f9f9);border-block:1px solid var(--border,#e0e0e0)}',
+        '#cx-search-modal .cx-search-group--current{color:var(--heading,#222)}',
+        '#cx-search-modal .cx-search-current{flex:none;margin-left:auto;padding:1px 7px;border-radius:999px;background:var(--interactive-soft-bg,#eef4ff);color:var(--text-soft);font-size:12px}',
+        '#cx-search-modal .cx-search-item{display:block;width:100%;font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;background:transparent;padding:11px 14px;border:none;border-bottom:1px solid var(--border,#f0f0f0);cursor:pointer;transition:background .12s}',
+        '#cx-search-modal .cx-search-item:hover,#cx-search-modal .cx-search-item:active,#cx-search-modal .cx-search-more--btn:hover{background:var(--interactive-soft-bg)}',
+        '#cx-search-modal .cx-search-item-meta{display:flex;align-items:center;gap:5px;font-size:13px;color:var(--text-soft,#555);margin-bottom:3px}',
+        '.cx-search-item-meta .cx-icon{width:15px;height:15px;flex:none;color:var(--brand)}',
+        '#cx-search-modal .cx-search-item-title{display:block;font-size:15px;font-weight:600;color:var(--heading,inherit);margin-bottom:4px}',
+        '.cx-search-item-snippet{display:block;font-size:14px;color:var(--text,#555);line-height:1.6}',
+        '#cx-search-modal .cx-search-item-snippet mark{background:var(--selection-bg,var(--interactive-soft-bg));font-weight:600;color:var(--heading);border-radius:3px;padding:0 2px}',
+        '#cx-search-modal .cx-search-more{padding:8px 13px;font-size:14px;color:var(--text-soft,#555);background:var(--surface-alt,#f9f9f9);text-align:center}',
+        '#cx-search-modal .cx-search-more--btn{width:100%;min-height:44px;cursor:pointer;border:none;color:var(--brand);font-weight:600}',
         // 跳转高亮关键词
         'mark.cx-search-hl{background:var(--interactive-soft-bg);color:var(--heading);border-radius:3px;padding:0 2px}',
         // 分类多选 chips
-        '.cx-search-types{display:flex;flex-wrap:wrap;gap:6px;padding:9px 14px;border-bottom:1px solid var(--border,#e0e0e0)}',
-        '.cx-search-chip{font:inherit;font-size:12px;padding:5px 10px;border-radius:8px;border:1px solid var(--border,#d0d0d0);background:transparent;color:var(--text-muted,#666);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background-color .18s ease,border-color .18s ease,color .18s ease}',
-        '.cx-search-chip:hover{border-color:var(--interactive-soft-border);color:var(--text)}',
-        '.cx-search-chip:active{background:var(--interactive-soft-bg)}',
-        '.cx-search-chip.active{background:var(--interactive-soft-bg);border-color:var(--brand);color:var(--brand);font-weight:600}',
-        '@media(max-width:560px){#cx-search-modal{padding:20px 8px 8px}.cx-search-panel{max-height:calc(100dvh - 28px);border-radius:14px}}',
+        '#cx-search-types{flex:none;display:grid;grid-template-columns:repeat(4,1fr) 1.5fr 1fr;gap:6px;padding:10px 12px 0}',
+        '#cx-search-types .cx-search-chip{min-width:0;min-height:40px;font:inherit;font-size:14px;line-height:1.35;padding:4px;border-radius:8px;border:1px solid var(--border-strong,#ccc);background:transparent;color:var(--text-soft,#555);cursor:pointer}',
+        '#cx-search-types .cx-search-chip:hover{border-color:var(--interactive-soft-border);color:var(--text)}',
+        '#cx-search-types .cx-search-chip:active{background:var(--interactive-soft-bg)}',
+        '#cx-search-types .cx-search-chip.active{background:var(--interactive-soft-hover);border-color:var(--brand);color:var(--heading);font-weight:600;box-shadow:inset 0 0 0 1px var(--brand)}',
+        '#cx-search-types .cx-search-chip:focus-visible{outline-color:var(--heading);outline-offset:-5px}',
+        '@media(max-width:560px){#cx-search-modal{--search-top:16px;--search-gap:8px}.cx-search-panel{border-radius:14px}}',
+        '@media(max-width:420px){#cx-search-types{grid-template-columns:repeat(3,minmax(0,1fr))}}',
+        '@media(max-height:480px){#cx-search-modal{--search-top:6px;--search-gap:6px}#cx-search-modal .cx-search-header,#cx-search-types{padding-top:6px}#cx-search-count{padding-block:4px}#cx-search-modal .cx-search-group{position:static;padding-block:4px}#cx-search-results{scroll-padding-top:0}}',
+        '@media(prefers-reduced-motion:reduce){.cx-search-panel{animation:none}#cx-search-input,#cx-search-modal .cx-search-item{transition:none}}',
+        // 极矮横屏或软键盘使可视高度不足时，改成面板整体滚动，避免结果区被压扁。
+        '#cx-search-modal.compact{--search-top:4px;--search-gap:4px}',
+        '#cx-search-modal.compact #cx-search-results{flex:none;overflow:visible}',
+        '#cx-search-modal.compact .cx-search-group{position:static}',
       ].join('\n');
       document.head.appendChild(style);
 
       // 构建 DOM
       var modal = document.createElement('div');
       modal.id = 'cx-search-modal';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-label', '搜索特会信息');
       modal.innerHTML =
-        '<div class="cx-search-overlay"></div>' +
+        '<div class="cx-search-overlay" aria-hidden="true"></div>' +
         '<div class="cx-search-panel">' +
           '<div class="cx-search-header">' +
-            '<input id="cx-search-input" type="text" enterkeyhint="search" placeholder="搜索特会信息…" autocomplete="off" autocorrect="off" spellcheck="false">' +
-            '<button class="cx-search-close" aria-label="关闭" title="关闭">' + (window.CX_ICON ? window.CX_ICON('x') : '关闭') + '</button>' +
+            '<input id="cx-search-input" type="text" aria-label="搜索关键词" aria-controls="cx-search-results" enterkeyhint="search" placeholder="搜索特会信息…" autocomplete="off" autocorrect="off" spellcheck="false">' +
+            '<button type="button" class="cx-search-close" aria-label="关闭搜索" title="关闭搜索">' + (window.CX_ICON ? window.CX_ICON('x') : '关闭') + '</button>' +
           '</div>' +
-          '<div class="cx-search-types" id="cx-search-types"></div>' +
-          '<div id="cx-search-count"></div>' +
-          '<div id="cx-search-results"></div>' +
+          '<div class="cx-search-types" id="cx-search-types" role="group" aria-label="搜索分类，可多选"></div>' +
+          '<div id="cx-search-count" role="status" aria-atomic="true"></div>' +
+          '<div id="cx-search-results" role="region" aria-label="搜索结果"></div>' +
         '</div>';
       document.body.appendChild(modal);
 
@@ -1095,6 +1128,15 @@
 
       // 事件绑定
       var self = this;
+      var panel = modal.querySelector('.cx-search-panel');
+      // 部分 WebView 弹出键盘只改变视觉视口，布局视口与 dvh 均不变。放大时不干预平移。
+      this._fitViewport = function () {
+        var vp = win.visualViewport;
+        var fit = vp && vp.scale === 1;
+        modal.style.height = fit ? vp.height + 'px' : '';
+        modal.style.top = fit ? vp.offsetTop + 'px' : '';
+        modal.classList.toggle('compact', (fit ? vp.height : win.innerHeight) < 300);
+      };
 
       // 分类多选 chips：渲染 + 点击切换
       var TYPE_DEFS = [
@@ -1106,9 +1148,9 @@
       ];
       function renderTypeChips() {
         if (!self._typesEl) return;
-        var html = '<button class="cx-search-chip" data-type="">全部</button>';
+        var html = '<button type="button" class="cx-search-chip" data-type="">全部</button>';
         for (var i = 0; i < TYPE_DEFS.length; i++) {
-          html += '<button class="cx-search-chip" data-type="' + TYPE_DEFS[i].key + '">' + TYPE_DEFS[i].label + '</button>';
+          html += '<button type="button" class="cx-search-chip" data-type="' + TYPE_DEFS[i].key + '">' + TYPE_DEFS[i].label + '</button>';
         }
         self._typesEl.innerHTML = html;
         updateChipStates();
@@ -1119,7 +1161,8 @@
         for (var i = 0; i < chips.length; i++) {
           var k = chips[i].getAttribute('data-type');
           var on = k === '' ? tf.length === 0 : tf.indexOf(k) !== -1;
-          if (on) chips[i].classList.add('active'); else chips[i].classList.remove('active');
+          chips[i].classList.toggle('active', on);
+          chips[i].setAttribute('aria-pressed', String(on));
         }
       }
       this._typesEl.addEventListener('click', function (ev) {
@@ -1157,14 +1200,16 @@
 
       modal.querySelector('.cx-search-overlay').addEventListener('click', function (e) {
         e._cxConsumed = true;
+        e.stopPropagation();
         self.close();
       });
       modal.querySelector('.cx-search-close').addEventListener('click', function () {
         self.close();
       });
 
-      function _triggerSearch() {
+      function _triggerSearch(event) {
         clearTimeout(self._debounceTimer);
+        if (event && event.isComposing) return;
         self._debounceTimer = setTimeout(function () {
           self._doSearch(self._input.value);
         }, 300);
@@ -1179,26 +1224,30 @@
         self._doSearch(self._input.value);
       });
 
+      // 点击标题或提示文字后浏览器会把焦点交给 body，仍应支持 Esc 和 Tab。
       document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && self._modal && self._modal.classList.contains('active')) {
-          self.close();
+        if (!modal.classList.contains('active') || e.isComposing || e.defaultPrevented) return;
+        if (e.target !== document && e.target !== document.body && !modal.contains(e.target)) return;
+        if (e.key === 'Tab') {
+          if (win.CX && win.CX.trapTab) win.CX.trapTab(e, modal);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) self.close();
+        } else if (e.target === self._input && e.key === 'Enter') {
+          e.preventDefault();
+          clearTimeout(self._debounceTimer);
+          self._doSearch(self._input.value);
         }
       });
 
-      // 防鼠标/触控板滚动穿透：在 modal 内拦截 wheel，边界处阻止传播
+      // 极矮视口由面板整体滚动；普通视口由结果区滚动。
       modal.addEventListener('wheel', function (e) {
-        var resultsEl = self._resultsEl;
-        if (!resultsEl) return;
-        // 检查目标是否在可滚动结果区内
-        var el = e.target;
-        var inResults = false;
-        while (el && el !== modal) {
-          if (el === resultsEl) { inResults = true; break; }
-          el = el.parentElement;
-        }
-        if (!inResults) { e.preventDefault(); return; }
-        var atTop = resultsEl.scrollTop <= 0;
-        var atBot = resultsEl.scrollTop + resultsEl.clientHeight >= resultsEl.scrollHeight - 1;
+        if (e.ctrlKey) return;
+        var scroller = modal.classList.contains('compact') ? panel : self._resultsEl;
+        if (!scroller.contains(e.target)) { e.preventDefault(); return; }
+        var atTop = scroller.scrollTop <= 0;
+        var atBot = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
         if ((atTop && e.deltaY < 0) || (atBot && e.deltaY > 0)) e.preventDefault();
       }, { passive: false });
     },

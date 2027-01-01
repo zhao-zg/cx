@@ -8,12 +8,80 @@
     <meta name="training-title" content="">
     <meta name="app-version" content="">
     <!-- 防止主题跳色：在渲染前设置主题 -->
-    <script>(function(){var d=document.documentElement,m=document.querySelector('meta[name="theme-color"]'),s=null,t='cool';try{s=localStorage.getItem('readingTheme')}catch(e){}if(s==='cool'||s==='warm'||s==='dark'){t=s}d.setAttribute('data-theme',t);if(m){m.setAttribute('content',t==='warm'?'#F7F2E8':(t==='dark'?'#181b21':'#fafbff'));}})();</script>
+    <script>
+    (function(){
+        var root=document.documentElement,theme='cool',ui='modern';
+        try{
+            var saved=localStorage.getItem('readingTheme');
+            if(saved==='warm'||saved==='dark')theme=saved;
+            if(localStorage.getItem('cx_ui_style')==='classic')ui='classic';
+        }catch(e){}
+        root.setAttribute('data-theme',theme);
+        root.setAttribute('data-ui-style',ui);
+        window.CX_IS_CLASSIC_UI=function(){return root.getAttribute('data-ui-style')==='classic';};
+        window.CX_THEME_COLORS={cool:'#fafbff',warm:'#F7F2E8',dark:'#181b21'};
+        document.querySelector('meta[name="theme-color"]').content=window.CX_THEME_COLORS[theme];
+    })();
+    </script>
     <!-- 伪装检测 -->
     <script>(function(){var ok=false;try{if(sessionStorage.getItem('cx_access')==='ok')ok=true;}catch(e){}if(!ok){try{ok=document.cookie.split(';').some(function(c){return c.trim()==='cx_access=ok'||c.trim()==='cx_unlock=1';});}catch(e){}}if(!ok&&window.location.search.indexOf('zzg')!==-1){try{sessionStorage.setItem('cx_access','ok');document.cookie='cx_access=ok;path=/;max-age=31536000;samesite=lax';}catch(e){}ok=true;}if(!ok&&window.location.hash&&window.location.hash.length>2){ok=true;}if(!ok){var isCap=window.Capacitor!==undefined||window.location.protocol==='capacitor:'||window.location.hostname==='localhost';var isPwa=window.navigator.standalone===true||(window.matchMedia&&(window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: minimal-ui)').matches));if(!isCap&&!isPwa)document.documentElement.classList.add('cx-disguise');}})();</script>
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <script>
+    // 在 manifest 和动态脚本之前捕获；安装事件只能在用户手势中消费一次。
+    (function initPwaInstall(app) {
+        var installed = false, pending = null, prompting = false;
+        function mode(name) { return window.matchMedia && window.matchMedia('(display-mode: ' + name + ')').matches; }
+        app.isStandalonePWA = function() {
+            return navigator.standalone === true || mode('standalone') || mode('minimal-ui') ||
+                !!(mode('fullscreen') && !document.fullscreenElement && !document.webkitFullscreenElement);
+        };
+        app.canInstallPWA = function() {
+            var cap = window.Capacitor;
+            return !installed && !document.documentElement.classList.contains('cx-disguise') &&
+                !(cap && (cap.isNativePlatform ? cap.isNativePlatform() : cap.Plugins && cap.Plugins.App)) &&
+                window.location.protocol !== 'capacitor:' && !app.isStandalonePWA();
+        };
+        window.addEventListener('beforeinstallprompt', function(e) {
+            if (!app.canInstallPWA()) return;
+            e.preventDefault();
+            pending = e;
+        });
+        window.addEventListener('appinstalled', function() {
+            installed = true;
+            pending = null;
+            var btn = document.getElementById('installBtn');
+            if (btn) btn.style.display = 'none';
+        });
+        function guide() {
+            if (!app.canInstallPWA()) return;
+            var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+                ((navigator.platform === 'MacIntel' || /Macintosh/.test(navigator.userAgent)) && navigator.maxTouchPoints > 1);
+            var msg = ios ? '请在 Safari 中点「分享」，选择「添加到主屏幕」，再点「添加」。'
+                : '请在浏览器菜单中选择「安装应用」或「添加到主屏幕」。若没有此选项，请检查是否已安装，或使用 Chrome、Edge 打开。';
+            if (!app.openDialog) return window.alert(msg);
+            var dlg = app.openDialog({
+                id: 'cxInstallGuide',
+                html: '<div class="cx-dialog"><div class="cx-dialog-title">发送桌面</div>' +
+                    '<div class="cx-dialog-desc">' + msg + '</div>' +
+                    '<div class="cx-dialog-actions"><button class="cx-dialog-cancel">知道了</button></div></div>'
+            });
+            if (dlg) dlg.mask.querySelector('button').addEventListener('click', dlg.close);
+        }
+        app.installPWA = function() {
+            if (prompting || !app.canInstallPWA()) return;
+            if (!pending) return guide();
+            var event = pending;
+            pending = null;
+            prompting = true;
+            function failed() { prompting = false; guide(); }
+            try {
+                Promise.all([event.prompt(), event.userChoice]).then(function() { prompting = false; }, failed);
+            } catch (err) { failed(); }
+        };
+    })(window.CX = window.CX || {});
+    </script>
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
     <link rel="apple-touch-icon" sizes="167x167" href="icons/icon-167.png">
@@ -22,75 +90,9 @@
     <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
     <link rel="icon" type="image/png" sizes="16x16" href="icons/icon-16.png">
     <title>特会信息合集</title>
-    <link rel="stylesheet" href="css/style.css">
+    <link id="cxUiStyleModern" rel="stylesheet" href="css/style.css">
+    <link id="cxUiHomeModern" rel="stylesheet" href="css/home-modern.css">
     <style>
-        body{padding:env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px)}
-        @media(min-width:1024px){body{padding:28px 0 36px}}
-        .container{padding:0;overflow:hidden}
-        #homeView .container{max-width:1060px;min-height:auto}
-        #homeView .header{max-width:none;margin:0;padding:26px 22px 0;border:0;border-radius:0;color:var(--text)}
-        .home-title-row{display:flex;flex-direction:column;align-items:stretch;gap:16px;margin-top:18px}
-        .home-title-block{min-width:0}
-        #homeView .header h1{display:block;margin:0;font-size:34px;line-height:1.14;font-weight:600;letter-spacing:.015em}
-        #homeView .cx-search-trigger{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 0 10px;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;color:var(--text-muted);font:inherit;font-size:13px;line-height:1.5;text-align:left;cursor:pointer;box-shadow:none;-webkit-tap-highlight-color:transparent}
-        #homeView .cx-search-trigger .cx-icon{width:17px;height:17px;color:var(--text-muted);flex:none}
-        #homeView .cx-search-trigger:active{color:var(--brand);border-bottom-color:var(--brand);background:transparent}
-        #homeView .content{padding:0;max-width:none;flex:0 0 auto;display:flex;flex-direction:column}
-        #homeView .trainings-grid{display:flex;flex-direction:column;flex:0 0 auto;gap:0;margin:0;background:transparent;border-radius:0;overflow:visible}
-        .cx-year-group{display:flex;flex-direction:column;flex:0 0 auto;min-height:0}
-        .cx-year-header-row{display:flex;align-items:flex-end;gap:14px;width:100%;box-sizing:border-box;padding:18px 22px 8px;margin:0;border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;color:var(--text-muted);font-family:inherit;font-size:12px;line-height:1.3;letter-spacing:.12em;text-transform:uppercase;text-align:left;cursor:pointer;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent}
-        .cx-year-header-row .year{font-size:32px;line-height:.9;font-weight:600;letter-spacing:-.03em;color:var(--heading-soft);font-variant-numeric:tabular-nums;text-transform:none}
-        .cx-year-header-row .year-meta{margin-left:auto;font-size:12px;letter-spacing:.04em;text-transform:none;color:var(--text-muted);padding-bottom:4px;white-space:nowrap}
-        .cx-year-header-row:hover .year,.cx-year-header-row:active .year{color:var(--brand)}
-        .cx-year-header-row:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
-        .cx-year-chevron{display:inline-flex;align-items:center;margin-left:-6px;padding-bottom:3px;color:var(--text-muted);transition:transform .18s ease}
-        .cx-year-chevron .cx-icon{width:16px;height:16px}
-        .cx-year-header-row[aria-expanded="true"] .cx-year-chevron{transform:rotate(90deg)}
-        .cx-year-cards[hidden]{display:none}
-        .training-card{flex:0 0 auto;display:flex;background:var(--surface);overflow:visible;transition:background-color .2s}
-        .training-card-wrapper{display:flex;align-items:stretch;flex:1;min-width:0}
-        .training-link{display:flex;align-items:center;gap:12px;padding:12px 22px;min-height:64px;text-decoration:none;color:inherit;flex:1;min-width:0;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;transition:background-color .2s}
-        .training-link:active{background:transparent}
-        .training-info{position:relative;flex:1;min-width:0}
-        .training-month{flex:none;width:28px;font-size:18px;line-height:1;font-weight:600;letter-spacing:-.01em;color:var(--text-muted);font-variant-numeric:tabular-nums}
-        .training-month:empty{display:none}
-        .training-title-row{display:flex;align-items:center;gap:12px;margin:0}
-        .training-card .title{font-size:17px;color:var(--heading);line-height:1.45;font-weight:600;letter-spacing:.005em;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;border-radius:0;min-height:0;flex:1}
-        .training-title-row .arrow{margin-left:0;color:var(--text-muted);font-weight:400;flex:none;display:inline-flex;align-items:center;opacity:.7}
-        .training-title-row .arrow .cx-icon{width:16px;height:16px}
-        .training-count{display:block;margin-top:2px;font-size:13px;line-height:1.4;color:var(--text-muted);letter-spacing:.02em}
-        .training-card:hover .title,.training-link:active .title{color:var(--brand)}
-        .training-card:hover .training-month,.training-link:active .training-month{color:var(--brand)}
-        .training-card:hover .training-title-row .arrow,.training-link:active .training-title-row .arrow{opacity:1}
-        .skeleton-item{padding:16px 22px;border-bottom:1px solid var(--border)}
-        .skeleton-line{height:18px;background:linear-gradient(90deg,var(--surface-alt) 25%,var(--muted) 50%,var(--surface-alt) 75%);background-size:200% 100%;animation:shimmer 1.5s infinite;border-radius:2px;margin-bottom:8px}
-        .skeleton-line.short{width:30%;height:14px}
-        @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
-        .logo-trigger{cursor:pointer;user-select:none}
-        #homeView .footer{flex:none;margin:0;padding:18px 22px 22px;text-align:center;color:var(--text-muted);background:transparent;border-top:1px solid var(--border);font-size:12px;line-height:1.8}
-        .footer p{margin:0}
-        .footer-meta{margin-top:4px;font-size:12px}
-        .home-status{padding:40px 22px;text-align:center;background:var(--surface);color:var(--text-muted)}
-        .home-status.error{color:var(--danger-text)}
-        .home-status-icon{display:flex;justify-content:center;font-size:24px;margin-bottom:10px}
-        .home-status-icon .cx-icon{width:22px;height:22px}
-        .home-retry-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;margin-top:20px;padding:9px 18px;background:transparent;color:var(--brand);border:1px solid var(--border);border-radius:8px;cursor:pointer;font:inherit;font-weight:600;box-shadow:none}
-        .home-retry-btn .cx-icon{width:15px;height:15px}
-        .home-retry-btn:active{color:var(--brand);border-color:var(--brand);background:transparent}
-        @media(min-width:1024px){
-            #homeView .header{padding:34px 46px 0}
-            #homeView .header h1{font-size:40px}
-            .home-title-row{flex-direction:row;align-items:flex-end;justify-content:space-between;gap:36px;margin-top:22px}
-            #homeView .cx-search-trigger{width:300px;padding-bottom:8px}
-            .cx-year-header-row{padding:22px 46px 10px;gap:16px}
-            .cx-year-header-row .year{font-size:38px}
-            .cx-year-header-row .year-meta{font-size:12px}
-            .training-link{padding:12px 46px;min-height:68px;gap:14px}
-            .training-month{width:30px;font-size:19px}
-            .training-card .title{font-size:18px}
-            .training-count{font-size:13px}
-            #homeView .footer{padding:20px 46px 24px;font-size:12px}
-        }
         /* 清除数据对话框（cx-dialog-mask/cx-dialog/title/desc 已移入 style.css 统一管理）*/
         .cx-dialog-opts{display:flex;flex-direction:column;gap:8px;padding:0 16px 14px}
 .cx-dialog-opt{display:flex;align-items:flex-start;gap:11px;padding:12px;border:1px solid var(--border);border-radius:12px;cursor:pointer;background:var(--surface);transition:border-color .15s,background .15s;-webkit-tap-highlight-color:transparent}
@@ -118,20 +120,20 @@
         .cx-maint-sub{font-size:14px;color:var(--text-muted,#999);text-align:center;line-height:1.7;max-width:280px}
         /* PWA 强制安装遮罩 */
         .cx-install-mask{display:flex;position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.72);align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
-        .cx-install-box{background:var(--surface,#fff);border-radius:16px;width:min(320px,calc(100vw - 40px));box-shadow:0 8px 40px rgba(0,0,0,.35);overflow:hidden;text-align:center;padding:28px 24px 22px}
+        .cx-install-box{background:var(--surface,#fff);border-radius:16px;width:min(320px,calc(100vw - 40px));box-shadow:0 8px 40px rgba(0,0,0,.35);overflow-y:auto;max-height:100%;text-align:center;padding:28px 24px 22px}
         .cx-install-icon{display:flex;align-items:center;justify-content:center;width:56px;height:56px;margin:0 auto 12px;border-radius:16px;background:var(--interactive-soft-bg);color:var(--brand)}
         .cx-install-icon .cx-icon{width:26px;height:26px}
         .cx-install-title{font-size:17px;font-weight:600;color:var(--heading,#111);margin-bottom:6px}
-        .cx-install-sub{font-size:12px;color:var(--text-muted,#888);margin-bottom:18px;line-height:1.65}
+        .cx-install-sub{font-size:14px;color:var(--text-soft,#555);margin-bottom:18px;line-height:1.65}
         .cx-install-progress{height:4px;background:var(--border,#e0e0e0);border-radius:2px;margin-bottom:14px;overflow:hidden}
         .cx-install-progress-bar{height:100%;background:var(--brand,#007aff);border-radius:2px;width:0%;transition:width .3s ease}
-        .cx-install-status{font-size:12px;color:var(--text-muted,#666);min-height:16px;margin-bottom:14px;line-height:1.5}
-        .cx-install-retry{display:none;padding:9px 22px;background:var(--brand,#007aff);color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer}
+        .cx-install-status{font-size:14px;color:var(--text-soft,#555);min-height:16px;margin-bottom:14px;line-height:1.5;overflow-wrap:anywhere}
+        .cx-install-retry{display:none;padding:9px 22px;min-height:44px;background:var(--brand,#007aff);color:var(--btn-primary-text,#fff);border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer}
         /* 离线横幅 */
         #cxOfflineBanner{display:none;position:fixed;top:0;left:0;right:0;z-index:8000;background:var(--callout-bg);color:var(--callout-text);border-bottom:1px solid var(--callout-border);padding:11px 16px;font-size:13px;text-align:center;line-height:1.5}
         #cxOfflineBanner.show{display:block}
         #cxOfflineBanner .cx-icon{width:16px;height:16px;margin-right:5px;vertical-align:-.2em}
-        #cxOfflineBanner .cx-banner-dismiss{background:transparent;border:1px solid currentColor;color:inherit;padding:2px 9px;border-radius:6px;margin-left:8px;font-size:12px;cursor:pointer;vertical-align:middle;-webkit-tap-highlight-color:transparent}
+        #cxOfflineBanner .cx-banner-dismiss{background:transparent;border:1px solid currentColor;color:inherit;padding:4px 10px;min-height:36px;border-radius:8px;margin-left:8px;font-size:14px;cursor:pointer;vertical-align:middle;-webkit-tap-highlight-color:transparent}
         /* 章节/批次视图容器 */
         #app{min-height:100vh}
         /* 启动加载页 */
@@ -148,6 +150,10 @@
         /* 上下浮动边栏（快捷导航 + 朗读条）显示期间让位，收起后恢复 */
         html.cx-float-bars-visible #backToTop{opacity:0;visibility:hidden;pointer-events:none;transform:translateY(8px)}
     </style>
+    <!-- 经典界面（旧版）样式表：仅当 localStorage.cx_ui_style === 'classic' 时启用 -->
+    <link id="cxUiStyleClassic" rel="stylesheet" href="css/classic.css" media="not all">
+    <link rel="stylesheet" href="css/reading-tools.css">
+    <script>(function(){try{if(document.documentElement.getAttribute('data-ui-style')==='classic'){var c=document.getElementById('cxUiStyleClassic');if(c)c.media='all';var m=document.getElementById('cxUiStyleModern');if(m)m.media='not all';var h=document.getElementById('cxUiHomeModern');if(h)h.media='not all';}}catch(e){}})();</script>
 </head>
 <body>
     <!-- 启动加载页 -->
@@ -189,7 +195,7 @@
     })();</script>
 
     <!-- PWA 离线提示横幅 -->
-    <div id="cxOfflineBanner">
+    <div id="cxOfflineBanner" role="status">
         <svg class="cx-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h.01"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2.01-1.46"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M22 8.82a15 15 0 0 0-11.51-3.66"/><path d="m2 2 20 20"/></svg> 需要网络连接才能首次安装缓存
         <button class="cx-banner-dismiss">知道了</button>
     </div>
@@ -198,18 +204,55 @@
     <div id="homeView">
         <div class="container">
             <div class="header header--home">
-                <p class="header-kicker">Conference Collections</p>
+                <!-- 内嵌晨景：与首页一同离线缓存，按主题着色。 -->
+                <svg class="home-landscape" aria-hidden="true" focusable="false" viewBox="0 0 480 160" preserveAspectRatio="xMaxYMax meet">
+                    <defs>
+                        <linearGradient id="cxHill" x2="0" y2="1">
+                            <stop stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity=".14"/>
+                        </linearGradient>
+                        <linearGradient id="cxMist">
+                            <stop stop-color="white" stop-opacity="0"/><stop offset=".54" stop-color="white"/>
+                        </linearGradient>
+                        <mask id="cxFade"><rect width="480" height="160" fill="url(#cxMist)"/></mask>
+                        <path id="cxFir" d="M0 0l-2 6 1.3-.4-2.7 5 1.7-.6-3 5.1 4.3-.8V17h.8v-2.7l4.3.8-3-5.1 1.7.6-2.7-5L2 6z"/>
+                    </defs>
+                    <g mask="url(#cxFade)" fill="currentColor">
+                        <circle class="morning-sun" cx="359" cy="57" r="32" opacity=".12"/>
+                        <circle class="morning-sun" cx="359" cy="57" r="21"/>
+                        <path opacity=".19" fill="url(#cxHill)" d="M70 87l42-19 15 1 26-13 30 6 16-3 23 10 20-2 6-5 11 1 10-6 16-2 12 5 7-1 30 12 16-4 10 4 12-5 8 2 23-12 11 2 19-10 7 2 20-11 20 6v64H70z"/>
+                        <path opacity=".32" fill="url(#cxHill)" d="M90 94l39-24 16 3 20-4 34 15 20-2 22 3 28-11 13-2 16-9 14 4 8 7 12 3 15 8 9-1 23 10 24 11H90z"/>
+                        <path opacity=".39" fill="url(#cxHill)" d="M275 104l25-9 23-1 12-7 16-1 20-8 15-2 26-17 7 2 16-6 9 2 19-12 17-4v66z"/>
+                        <path opacity=".38" fill="url(#cxHill)" d="M0 77l54-6 12 3 18-6 36 2 19-4 28 8 12-3 18 2 19 7 23-2 19 6 11-1 22 10 12 1 19 7 24 3H0z"/>
+                        <path opacity=".28" d="M0 104h480v56H0z" fill="url(#cxHill)"/>
+                        <path opacity=".66" d="M318 108l25-5 22-1 12-3 13-8 13-2 10-6 11-3 18-10 22-3 16-7v48z" fill="url(#cxHill)"/>
+                        <g stroke="currentColor" stroke-linecap="round" fill="none">
+                            <path stroke-width="1.5" d="M283 41q5-1 8 3 1-5 7-6m9-8q4 0 6 3 1-4 5-5m-1 20q3-1 5 1 1-3 4-3"/>
+                            <path opacity=".26" d="M105 110h170m-49 5h77m20-4h29m35 2h40m-36 6h-15m-119 2h27m33 3h41m-33 7h59m-207 1h96m32-4h12m83 5h48m-169 6h60"/>
+                            <path class="morning-glint" d="M350 106h22m-12 4h17m-25 3h15m-10 4h16m-10 4h6"/>
+                        </g>
+                        <g opacity=".84">
+                            <path d="M369 116l20-4 10-5 11-2 13-6 10-2 6-4 19-4 22-14v41z"/>
+                            <use href="#cxFir" x="408" y="90"/><use href="#cxFir" x="415" y="88"/>
+                            <use href="#cxFir" transform="translate(424 77) scale(1.4)"/><use href="#cxFir" x="431" y="83"/>
+                            <use href="#cxFir" transform="translate(439 64) scale(1.9)"/><use href="#cxFir" transform="translate(448 71) scale(1.4)"/>
+                            <use href="#cxFir" transform="translate(457 50) scale(2.6)"/><use href="#cxFir" transform="translate(470 54) scale(2)"/>
+                            <use href="#cxFir" transform="translate(479 31) scale(3)"/>
+                        </g>
+                    </g>
+                </svg>
                 <div class="home-title-row">
-                    <div class="home-title-block">
-                        <h1 id="mainLogo" class="logo-trigger">特会信息合集</h1>
-                    </div>
-                    <button type="button" id="cx-search-btn" class="cx-search-trigger" aria-label="搜索内容">
+                    <h1 id="mainLogo" class="logo-trigger">
+                        <svg aria-hidden="true" viewBox="0 0 36 36" fill="currentColor"><circle cx="18" cy="9" r="5" class="morning-sun"/><path d="M3 9q8 0 14 7v14Q11 24 3 24zm30 0q-8 0-14 7v14q6-6 14-6z"/><path d="M2 27q8-1 15 5M34 27q-8-1-15 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                        特会信息合集
+                    </h1>
+                    <button type="button" id="cx-home-search" class="cx-search-trigger" aria-label="搜索内容">
                         <svg class="cx-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                        <span>搜索内容</span>
+                        <span>搜索篇题或正文</span>
                     </button>
                 </div>
             </div>
             <div class="content">
+                <nav id="homeShortcuts" aria-label="阅读工具" hidden></nav>
                 <div id="cxAutoProgressCard" class="cx-auto-progress-card" style="display:none"></div>
                 <div class="trainings-grid" id="trainingsGrid">
                     <div class="skeleton-item"><div class="skeleton-line" style="width:60%"></div><div class="skeleton-line short"></div></div>
@@ -245,6 +288,8 @@
     <script src="js/icons.js"></script>
     <script src="js/dev-console.js"></script>
     <script src="js/theme-toggle.js"></script>
+    <script defer src="js/sync-adapter.js"></script>
+    <script defer src="js/shared/sync/index.js"></script>
     <script src="js/search.js"></script>
     <script src="vendor/jszip.min.js"></script>
     <script src="js/txt-importer.js"></script>
@@ -257,6 +302,7 @@
     <script src="js/router.js"></script>
     <script src="js/bilingual.js"></script>
     <script src="js/renderer.js"></script>
+    <script src="js/shared/tts/tts-core.js"></script>
     <script src="js/speech.js"></script>
     <script src="js/outline.js"></script>
     <script src="js/scripture-popup.js"></script>
@@ -282,16 +328,38 @@
     window.CX_ROOT = './';
     window.CX = window.CX || {};
 
+    // ── 经典界面：首页静态页头还原为旧版结构 ──────────────────────────────
+    // 经典模式（localStorage.cx_ui_style === 'classic'）下，其余页面由 renderer.js /
+    // nav-stack.js 按模式输出旧版 DOM；首页页头是静态 HTML，这里启动时重建一次。
+    (function(){
+        var isClassic = window.CX_IS_CLASSIC_UI ? window.CX_IS_CLASSIC_UI()
+            : (document.documentElement.getAttribute('data-ui-style') === 'classic');
+        if(!isClassic) return;
+        var header = document.querySelector('#homeView .header');
+        if(!header) return;
+        header.innerHTML = '<h1 id="mainLogo" class="logo-trigger">'
+            + '<span class="logo-mark" aria-hidden="true"><svg class="cx-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span>'
+            + '<span>特会信息合集</span></h1>'
+            + '<p class="subtitle">Conference Information Collections</p>'
+            + '<button type="button" id="cx-home-search" class="cx-search-trigger" aria-label="搜索内容">'
+            + '<svg class="cx-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>'
+            + '<span>搜索内容</span></button>';
+    })();
+
     // ── 核心资源 URL 列表（用于 PWA 缓存校验）────────────────────────────
     window.__cxCoreUrls = [
         './','./manifest.json','./sw.js',
         './version.json','./trainings.json',
-        './css/style.css',
+        './css/style.css','./css/home-modern.css','./css/classic.css','./css/reading-tools.css',
         './js/ref-detector.js','./js/training-enricher.js','./js/router.js','./js/bilingual.js','./js/renderer.js',
-        './js/dev-console.js','./js/theme-toggle.js','./js/search.js','./js/speech.js',
+        './js/dev-console.js','./js/theme-toggle.js','./js/search.js','./js/shared/tts/tts-core.js','./js/speech.js',
         './js/outline.js','./js/scripture-popup.js','./js/image-utils.js',
         './js/remote-config.js','./js/sponsor-schedule.js','./js/sponsor-core.js','./js/usage-stats-core.js','./js/nav-stack.js','./js/race-fastest.js',
         './js/shared/hot-update.js',
+        './js/sync-adapter.js','./js/shared/sync/index.js','./js/shared/sync/records.js','./js/shared/sync/dav.js',
+        './js/shared/sync/lan-sync-panel.js','./js/shared/sync/lan-sync-webrtc.js','./js/shared/sync/lan-sync-webrtc-ui.js',
+        './js/shared/sync/qrcode.min.js','./js/shared/sync/lz-string.min.js','./js/shared/sync/jsqr.min.js',
+        './js/shared/sync/css-lan-sync.css','./js/shared/sync/sync.css',
         './js/icons.js',
         './js/bible-dict.js','./js/highlight.js','./js/bookmark.js',
         './js/auto-progress.js','./js/home-year-groups.js',
@@ -308,7 +376,7 @@
             isCapacitor:window.Capacitor!==undefined,
             isCapacitorScheme:window.location.protocol==='capacitor:'||window.location.hostname==='localhost',
             // 覆盖 standalone + fullscreen + minimal-ui（华为/荣耀等定制系统以这些模式打开 PWA）
-            isStandalone:window.navigator.standalone===true||(window.matchMedia&&(window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: minimal-ui)').matches)),
+            isStandalone:window.CX.isStandalonePWA(),
             get isInApp(){return this.isStandalone;},
             get isCapacitorApp(){return this.isCapacitor||this.isCapacitorScheme;}
         };
@@ -360,7 +428,7 @@
                     window.__cxTrainings=data.trainings||[];
                     renderTrainings(data);
                     var fm=document.getElementById('footerMeta');
-                    if(fm&&data.generation_time)fm.textContent='生成时间: '+data.generation_time;
+                    if(fm&&data.generation_time&&isClassicUi())fm.textContent='生成时间: '+data.generation_time;
                 })
                 .catch(function(err){
                     console.error('[训练列表]',err);
@@ -393,7 +461,7 @@
                         window.__cxTrainings=data.trainings||[];
                         renderTrainings(data);
                         var fm=document.getElementById('footerMeta');
-                        if(fm&&data.generation_time)fm.textContent='生成时间: '+data.generation_time;
+                        if(fm&&data.generation_time&&isClassicUi())fm.textContent='生成时间: '+data.generation_time;
                     }).catch(function(){ loadTrainingsFromNetwork(); });
                 } else {
                     loadTrainingsFromNetwork();
@@ -446,40 +514,75 @@
             loadTrainingsWithCache();
         }
 
+        // 界面风格判定：classic = 旧版界面（localStorage.cx_ui_style === 'classic'）
+        function isClassicUi(){
+            try { return !!(window.CX_IS_CLASSIC_UI && window.CX_IS_CLASSIC_UI()); } catch(e) { return false; }
+        }
+
         function renderTrainings(data){
             var grid=document.getElementById('trainingsGrid');
             if(!grid)return;
-            if(window.CXHomeYearGroups)window.CXHomeYearGroups.bindGrid(grid);
+            // 经典界面（旧版）：不启用新版首页年份分组折叠
+            if(!isClassicUi() && window.CXHomeYearGroups)window.CXHomeYearGroups.bindGrid(grid);
             var allTrainings=data.trainings||[];
             // 只显示最新 N 个「转换训练」（排除合辑，合辑需下载后才显示）
             var displayTrainings=allTrainings.filter(function(t){return!t.is_collection;}).slice(0,window.CX_MAX_LATEST_TRAININGS||5);
 
+            function escapeLabel(text){
+                return String(text==null?'':text).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+            }
+
             function buildCard(t){
-                var yr=String(t.year||'');
-                var season=String(t.season||'');
-                var seasonParts=season.split(' ');
-                var month=/^\d{1,2}$/.test(seasonParts[0]||'')?seasonParts[0]:'';
-                var titleText=(month?seasonParts.slice(1).join(' '):season)||t.title||season;
-                var localBadge=t.is_local?'<span style="display:inline-block;font-size:12px;padding:1px 5px;background:var(--interactive-soft-bg,rgba(var(--brand-rgb,0,112,204),0.1));color:var(--brand);border:1px solid var(--brand);border-radius:4px;margin-left:4px;vertical-align:middle;line-height:1.4;white-space:nowrap">本地导入</span>':'';
-                var packBadge=t.is_pack?'<span style="display:inline-block;font-size:12px;padding:1px 5px;background:rgba(140,80,200,.1);color:#7a3aaa;border:1px solid #7a3aaa;border-radius:4px;margin-left:4px;vertical-align:middle;line-height:1.4;white-space:nowrap">历史合辑</span>':'';
-                return '<div class="training-card">'
-                    +'<div class="training-card-wrapper">'
-                    +'<div class="training-link" onclick="window.CXRouter&&CXRouter.navigate(\''+t.path+'\')" role="button" tabindex="0">'
-                    +'<span class="training-month">'+month+'</span>'
-                    +'<div class="training-info">'
-                    +'<div class="training-title-row">'
-                    +'<div class="title">'+titleText+localBadge+packBadge+'</div>'
-                    +'<span class="arrow">'+(window.CX_ICON?window.CX_ICON('arrow-right'):'→')+'</span>'
-                    +'</div>'
-                    +'<span class="training-count">共 '+t.chapter_count+' 篇</span>'
-                    +'</div>'
-                    +'</div>'
-                    +'</div>'
-                    +'</div>';
+                var link='<button type="button" class="training-link" data-training="'+escapeLabel(t.path)+'">';
+                // 经典界面：旧版卡片（“年份-季节”+“共 N 篇”置于卡片顶部，无左侧月份）
+                if(isClassicUi()){
+                    var seasonOld=String(t.season||'');
+                    var yearSeason=t.year+'-'+(seasonOld.split(' ')[0]||t.season);
+                    var titleOld=seasonOld.split(' ').slice(1).join(' ')||t.title||t.season;
+                    var localBadgeOld=t.is_local?'<span style="display:inline-block;font-size:10px;padding:1px 5px;background:var(--interactive-soft-bg,rgba(var(--brand-rgb,0,112,204),0.1));color:var(--brand);border:1px solid var(--brand);border-radius:4px;margin-left:4px;vertical-align:middle;line-height:1.4;white-space:nowrap">本地导入</span>':'';
+                    var packBadgeOld=t.is_pack?'<span style="display:inline-block;font-size:10px;padding:1px 5px;background:rgba(140,80,200,.1);color:#7a3aaa;border:1px solid #7a3aaa;border-radius:4px;margin-left:4px;vertical-align:middle;line-height:1.4;white-space:nowrap">历史合辑</span>':'';
+                    return '<div class="training-card">'
+                        +'<div class="training-card-wrapper">'
+                        +link
+                        +'<span class="training-info">'
+                        +'<span class="training-header">'
+                        +'<span class="year-season">'+escapeLabel(yearSeason)+'</span>'
+                        +'<span class="info">共 '+escapeLabel(t.chapter_count)+' 篇</span>'
+                        +'</span>'
+                        +'<span class="training-title-row">'
+                        +'<span class="title">'+escapeLabel(titleOld)+localBadgeOld+packBadgeOld+'</span>'
+                        +'<span class="arrow">'+(window.CX_ICON?window.CX_ICON('arrow-right'):'→')+'</span>'
+                        +'</span>'
+                        +'</span>'
+                        +'</button>'
+                        +'</div>'
+                        +'</div>';
+                }
+                // 批次序号并非月份，首页只展示系列名和总题，导航仍使用原始路径。
+                var season=String(t.season||'').trim();
+                var title=season.replace(/^\d{1,2}(?:\s+|$)/,'')||t.title||t.subtitle||'未命名系列';
+                var subject=t.subtitle || t.title;
+                var badge=t.is_local?'本地导入':(t.is_pack?'历史合辑':'');
+                return '<div class="training-card">'+link
+                    +'<span class="training-info"><span class="training-head"><span class="title">'+escapeLabel(title)
+                    +(badge?'<span class="training-source">'+badge+'</span>':'')+'</span>'
+                    +'<span class="training-count">'+escapeLabel(t.chapter_count)+' 篇</span></span>'
+                    +(subject&&subject!==title?'<span class="training-subject">'+escapeLabel(subject)+'</span>':'')+'</span>'
+                    +'</button></div>';
             }
 
             function buildGridHtml(list){
                 if(!list.length)return'<div class="home-status">暂无训练内容</div>';
+                // 经典界面（旧版）：纯文本年份行 + 旧版卡片（不折叠）
+                if(isClassicUi()){
+                    var classicHtml='',currentYear=null;
+                    list.forEach(function(t){
+                        var yr=String(t.year||'');
+                        if(yr&&yr!==currentYear){currentYear=yr;classicHtml+='<div class="cx-year-header-row">'+escapeLabel(yr)+'</div>';}
+                        classicHtml+=buildCard(t);
+                    });
+                    return classicHtml;
+                }
                 var hyg=window.CXHomeYearGroups;
                 if(!hyg){
                     var plain='';
@@ -611,7 +714,7 @@
                                 var nn=tp.split('-')[1]; // 取 path 中的 NN 部分（如 "04"）
                                 var season=d.season||tp;
                                 var fixedSeason=/^\d{2}\s/.test(season)?season:(nn+' '+season);
-                                return {path:tp,year:d.year||parseInt(tp.split('-')[0])||tp,season:fixedSeason,title:d.title||season,chapter_count:(d.chapters||[]).length,is_collection:false};
+                                return {path:tp,year:d.year||parseInt(tp.split('-')[0])||tp,season:fixedSeason,title:d.title||season,subtitle:d.subtitle,chapter_count:(d.chapters||[]).length,is_collection:false};
                             });
                         }).catch(function(){return null;});
                     });
@@ -818,13 +921,37 @@
         }catch(e){console.error('[页面记忆]',e);}
     })();
 
-    // ── 搜索按钮（首页）──────────────────────────────────────────────────
+    // ── 首页工具：直接使用已有弹框，不经过设置面板的开关与历史栈 ────────────
     document.addEventListener('DOMContentLoaded',function(){
-        var btn=document.getElementById('cx-search-btn');
+        document.getElementById('trainingsGrid').addEventListener('click',function(e){
+            var item=e.target.closest('[data-training]');
+            if(item&&window.CXRouter)window.CXRouter.navigate(item.getAttribute('data-training'));
+        });
+        var btn=document.getElementById('cx-home-search');
         if(btn){
             btn.addEventListener('click',function(){
                 if(window.CXSearch&&window.CXSearch.open)window.CXSearch.open();
             });
+        }
+        if(!window.CX_IS_CLASSIC_UI())initHomeShortcuts();
+        function initHomeShortcuts(){
+            var nav=document.getElementById('homeShortcuts');
+            function shortcut(icon,label,shortLabel,module,action){
+                if(!module||typeof module[action]!=='function')return;
+                var button=document.createElement('button');
+                button.type='button';
+                button.title=label;
+                button.setAttribute('aria-label',label);
+                button.innerHTML=(window.CX_ICON?window.CX_ICON(icon):'')
+                    +'<span class="shortcut-short">'+shortLabel+'</span><span class="shortcut-full">'+label+'</span>';
+                button.addEventListener('click',function(){module[action]();});
+                nav.appendChild(button);
+            }
+            shortcut('bookmark','我的书签','书签',window.CXBookmark,'showList');
+            shortcut('calendar','自动进度','进度',window.CXAutoProgress,'showSettingsDialog');
+            shortcut('folder','资源管理','资源',window.CXResourcePack,'showCachedDialog');
+            shortcut('layers','历史合辑','合辑',window.CXResourcePack,'showPacksDialog');
+            nav.hidden=!nav.childElementCount;
         }
         var banner=document.getElementById('cxOfflineBanner');
         if(banner){
@@ -1065,7 +1192,15 @@
             return;
         }
         var steps=[];
-        steps.push(new Promise(function(resolve){try{var keys=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.startsWith('cx_')&&k!=='cx_first_use')keys.push(k);else if(k&&k.startsWith('cx-'))keys.push(k);if(k==='fontSize'||k==='globalFontSize'||k==='readingTheme'||k==='speechRate')keys.push(k);}keys.forEach(function(k){localStorage.removeItem(k);});resolve();}catch(e){resolve();}}));
+        // 旧数据迁移前或存储组件不可用时，书签和笔记仍可能在 localStorage 中。
+        try {
+            var keep=['cx_first_use','cx_bookmarks','cx_highlights','cx_highlights_bak','cx_highlights_bak_ts'];
+            var settings=['fontSize','globalFontSize','readingTheme','speechRate'];
+            for(var i=localStorage.length-1;i>=0;i--){
+                var k=localStorage.key(i);
+                if(k && !keep.includes(k) && (/^cx[_-]/.test(k) || settings.includes(k)))localStorage.removeItem(k);
+            }
+        }catch(e){}
         steps.push(new Promise(function(resolve){try{sessionStorage.clear();resolve();}catch(e){resolve();}}));
         if('serviceWorker' in navigator)steps.push(navigator.serviceWorker.getRegistrations().then(function(regs){return Promise.all(regs.map(function(r){return r.unregister();}));}).catch(function(){}));
         if('caches' in window)steps.push(caches.keys().then(function(keys){return Promise.all(keys.map(function(k){return caches.delete(k);}));}).catch(function(){}));
@@ -1073,14 +1208,6 @@
         if(typeof localforage!=='undefined')steps.push(localforage.clear().catch(function(){}));
         Promise.all(steps).then(goHome);
     }
-
-    // 主页 PWA 安装功能委托（供 theme-toggle.js 调用）
-    document.addEventListener('DOMContentLoaded',function(){
-        window.CX.installPWA=function(){
-            var p=window._pwaInstallPrompt;if(!p)return;
-            window._pwaInstallPrompt=null;p.prompt();
-        };
-    });
     </script>
 
     <!-- ── 启动 SPA 路由器 ────────────────────────────────────────────── -->

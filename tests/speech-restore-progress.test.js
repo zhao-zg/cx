@@ -41,6 +41,7 @@ function bootSpeech() {
   win.speechSynthesis = { cancel() {}, speak() {}, getVoices() { return []; }, pause() {}, resume() {}, addEventListener() {} };
   win.SpeechSynthesisUtterance = function (t) { this.text = t; };
   win.eval(fs.readFileSync(path.join(ROOT, 'src/static/js/ref-detector.js'), 'utf8'));
+  win.eval(fs.readFileSync(path.join(ROOT, 'src/static/js/shared/tts/tts-core.js'), 'utf8'));
   win.eval(fs.readFileSync(path.join(ROOT, 'src/static/js/speech.js'), 'utf8'));
   return dom;
 }

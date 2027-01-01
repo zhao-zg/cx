@@ -20,7 +20,9 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.resolve(__dirname, '..');
 
 function bootRenderer() {
-  const dom = new JSDOM('<!doctype html><html><body><div id="homeView"></div><div id="app"></div></body></html>', {
+  const dom = new JSDOM(`<!doctype html><html><body>
+    <div id="homeView"></div>
+    <div id="app"></div></body></html>`, {
     url: 'https://example.test/',
     runScripts: 'outside-only',
     pretendToBeVisual: true,
@@ -44,11 +46,27 @@ function bootRenderer() {
 
 async function renderCxDay(win, batch, chapter) {
   win.CXRenderer.renderChapterView(batch, chapter, 'cx');
-  await new Promise(function (resolve) { setTimeout(resolve, 600); });
-  const active = win.document.querySelector('.day-link.active');
+  // 并行跑整套用例时，训练解析可能占满 600ms；等待分页器完成初始化而非猜测渲染耗时。
+  const active = await new Promise((resolve, reject) => {
+    const app = win.document.getElementById('app');
+    const observer = new win.MutationObserver(check);
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      reject(new Error('晨读分页器未就绪: ' + app.textContent.slice(0, 100)));
+    }, 5000);
+    function check() {
+      const day = app.querySelector('.day-link.active');
+      if (!day) return;
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve(day);
+    }
+    observer.observe(app, { childList: true, subtree: true, attributeFilter: ['class'] });
+    check();
+  });
   return {
-    dayIndex: active ? parseInt(active.getAttribute('data-day'), 10) : -1,
-    dayLabel: active ? active.textContent : '',
+    dayIndex: parseInt(active.getAttribute('data-day'), 10),
+    dayLabel: active.textContent,
     indicator: (win.document.getElementById('pageIndicator') || {}).textContent || '',
   };
 }
@@ -155,4 +173,52 @@ test('自动进度目标天超出本篇天数时回退第一天', async () => {
   } finally {
     win.close();
   }
+});
+
+test('手选天不新增首页阅读记录，返回后重新进入仍遵循自动目标', async () => {
+  const { window: win } = bootRenderer();
+  try {
+    const route = '2026-05/1/cx';
+    const speech = JSON.stringify({ day: 4, pct: 0.42 });
+    win.localStorage.setItem('cx_speech:' + route, speech);
+    win.CXAutoProgress = { getTodayDayIndex: () => 5 };
+    let navigation;
+    win.CXRouter = { navigate: path => { navigation = path; } };
+    await renderCxDay(win, '2026-05', 1);
+    const monday = win.document.querySelector('.day-link[data-day="0"]');
+    monday.click();
+    assert.equal(monday.getAttribute('aria-pressed'), 'true');
+    win.document.querySelector('.page-navigation .nav-link.active').click();
+    assert.equal(navigation, undefined, '点当前视图不重置手选天');
+    assert.equal(win.localStorage.getItem('cx_recent_reading'), null);
+    assert.equal(win.localStorage.getItem('cx_chapter_view:2026-05/1'), 'cx');
+    win.CXRenderer.renderHome();
+    assert.equal(win.localStorage.getItem('cx_bm_day:' + route), null);
+    assert.equal((await renderCxDay(win, '2026-05', 1)).dayIndex, 5);
+    assert.equal(win.localStorage.getItem('cx_speech:' + route), speech);
+  } finally { win.close(); }
+});
+
+test('打开书签仍能定位指定天，仅覆盖一次自动目标', async () => {
+  const { window: win } = bootRenderer();
+  try {
+    win.CXAutoProgress = { getTodayDayIndex: () => 5 };
+    win.CXRenderer.prepareBookmark({ path: '2026-05/1/cx', dayIndex: 0, scrollY: 0 });
+    assert.equal((await renderCxDay(win, '2026-05', 1)).dayIndex, 0);
+    assert.equal((await renderCxDay(win, '2026-05', 1)).dayIndex, 5);
+  } finally { win.close(); }
+});
+
+test('切换界面保留原来的晨读天，其他篇目不使用这次记录', async () => {
+  const { window: win } = bootRenderer();
+  try {
+    win.CXAutoProgress = { getTodayDayIndex: () => 4 };
+    const key = 'cx_style_position';
+    win.sessionStorage.setItem(key, JSON.stringify({ route: '2026-05/1/cx', day: 1 }));
+    assert.equal((await renderCxDay(win, '2026-05', 1)).dayIndex, 1);
+    assert.equal(win.sessionStorage.getItem(key), null);
+    win.sessionStorage.setItem(key, JSON.stringify({ route: '2026-05/2/cx', day: 1 }));
+    assert.equal((await renderCxDay(win, '2026-05', 1)).dayIndex, 4);
+    assert.equal(win.sessionStorage.getItem(key), null);
+  } finally { win.close(); }
 });

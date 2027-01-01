@@ -145,6 +145,33 @@ test('中文模式：英文引用（data-lang）仍按中文渲染，不触发�
   assert.equal(win.CX_BIBLE_TEXT_EN, undefined);
 });
 
+test('键盘打开经文保留引用语言，关闭弹窗时焦点回到原句', async t => {
+  const { win, doc } = boot();
+  t.after(() => win.close());
+  win.innerWidth = 390;
+  win.CXBilingual.setLangMode('enchs');
+  const ref = mountRef(doc, win.CXBilingual.wrapEnRefs('Matt. 9:9', ''));
+  win.CXScripturePopup.init();
+  assert.equal(ref.tabIndex, 0);
+  assert.equal(ref.getAttribute('role'), 'button');
+  const press = key => doc.activeElement.dispatchEvent(new win.KeyboardEvent('keydown', {
+    key, bubbles: true, cancelable: true,
+  }));
+  ref.focus();
+  for (const key of ['Enter', ' ']) {
+    assert.equal(press(key), false);
+    await waitFor(() => doc.querySelector('.scripture-popup-verse'));
+    const mask = doc.querySelector('.scripture-popup-overlay');
+    assert.match(mask.textContent, /And as Jesus passed on from there/);
+    assert.equal(mask.hasAttribute('inert'), false);
+    assert.equal(doc.activeElement, mask.querySelector('.scripture-popup-close'));
+    assert.equal(press('Tab'), false);
+    press('Escape');
+    assert.ok(mask.hasAttribute('inert'));
+    assert.equal(doc.activeElement, ref);
+  }
+});
+
 test('真实数据：英文纲目中的经文引用弹英文经文（不再是中文）', async () => {
   const { win, doc } = boot();
   win.CXBilingual.setLangMode('enchs');

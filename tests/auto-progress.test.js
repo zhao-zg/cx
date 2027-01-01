@@ -578,6 +578,38 @@ test('当日自动目标缓存：原样重存保留，修改配置或关闭自�
   }
 });
 
+test('现代首页只显示今日计划，改篇时更新篇题，关闭计划后不占位', async () => {
+  const t = boot({
+    '2026-05': { year: '2026', season: '05 秋季训练', chapters: weekChapters('标题 <img>', '另一篇') }
+  });
+  const { win, api } = t;
+  try {
+    await documentReady(win);
+    win.CX_IS_CLASSIC_UI = () => false;
+    win.document.body.innerHTML = '<div id="cxAutoProgressCard"></div>';
+    const card = win.document.getElementById('cxAutoProgressCard');
+    const navs = [];
+    win.CXRouter = { navigate: hash => navs.push(hash) };
+    const config = { enabled: true, path: '2026-05', chapter: 1, anchorWeek: api.weekKeyOf(new Date()) };
+    api.saveConfig(config);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(card.querySelectorAll('button').length, 1);
+    assert.equal(card.querySelector('.reading-title').textContent, '标题 <img>');
+    assert.equal(card.querySelector('img'), null);
+    assert.match(card.querySelector('.reading-detail').textContent, /^2026 秋季训练 · 第1篇 · 周/);
+    const today = card.querySelector('button[data-cx-ap-action="open"]');
+    today.click();
+    assert.deepEqual(navs, ['2026-05/1/' + (new Date().getDay() ? 'cx' : 'cv')]);
+    api.saveConfig({ ...config, chapter: 2 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(card.querySelector('.reading-title').textContent, '另一篇');
+    assert.match(card.querySelector('.reading-detail').textContent, /第2篇/);
+    api.clearConfig();
+    assert.equal(card.style.display, 'none');
+    assert.equal(card.childElementCount, 0);
+  } finally { t.dom.window.close(); }
+});
+
 test('首页卡片显示今天周几，点击进入当天晨兴或主日纲目', async () => {
   const trainings = {
     '2026-01': { title: '春季训练', chapters: weekChapters('晨兴篇') }
@@ -586,6 +618,7 @@ test('首页卡片显示今天周几，点击进入当天晨兴或主日纲目',
   const navs = [];
   try {
     await documentReady(t.win);
+    t.win.CX_IS_CLASSIC_UI = () => true;
     t.win.CXRouter = {
       navigate: function (hash) { navs.push(hash); },
       currentPath: function () { return ''; }
@@ -606,6 +639,7 @@ test('首页卡片显示今天周几，点击进入当天晨兴或主日纲目',
     const weekday = today.getDay() === 0 ? 6 : today.getDay() - 1;
     const labels = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
     assert.ok(card.textContent.includes(labels[weekday]));
+    assert.ok(card.querySelector('[data-cx-ap-action="settings"]'));
     card.querySelector('[data-cx-ap-action="open"]').click();
     if (weekday === 6) {
       assert.deepEqual(navs, ['2026-01/1/cv']);

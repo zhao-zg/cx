@@ -7,6 +7,7 @@
  * - 点当前激活 tab 只收起浮层（不再同 hash navigate → scrollTo(0,0) 回顶）
  * - 返回按钮走 CXRouter.navigate(batchPath)；设置按钮沿用主题面板入口
  * - 桌面精确指针（pointer: fine 且非 coarse）不响应“点空白唤出”
+ * - 两版共用浮动朗读栏：按钮状态、进度提交、空闲收起及页面替换时的生命周期
  *
  * 运行：node --test tests/float-nav.test.js
  */
@@ -30,7 +31,7 @@ function sleep(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
-async function boot() {
+async function boot(ui) {
   const dom = new JSDOM(
     '<!doctype html><html><body>' +
       '<button id="backToTop"></button>' +
@@ -40,6 +41,7 @@ async function boot() {
     { url: 'https://example.test/#/2026-04/1/cv', runScripts: 'outside-only' }
   );
   const win = dom.window;
+  if (ui === 'classic') win.document.documentElement.setAttribute('data-ui-style', ui);
   let y = 0;
 
   Object.defineProperty(win, 'scrollY', { configurable: true, get: function () { return y; } });
@@ -256,6 +258,199 @@ test('浮动顶栏：纯桌面精确指针不触发，触屏（coarse）恢复',
     t.setMatchMedia('coarse');
     const el = await t.showFloat();
     assert.ok(el && el.classList.contains('show'), '触屏端点空白可唤出');
+  } finally { t.close(); }
+});
+
+function enableTts(doc) {
+  const bar = doc.getElementById('bottomControlBar');
+  bar.style.display = 'flex'; // 模拟 CXSpeech.init
+  return bar;
+}
+
+// 只接管 7s 自动收起任务，不改变渲染、MutationObserver 和进度轮询的时序。
+function idleClock(win) {
+  const set = win.setTimeout, clear = win.clearTimeout;
+  const pending = new Map();
+  let id = 0;
+  win.setTimeout = function (fn, delay, ...args) {
+    if (delay !== 7000) return set(fn, delay, ...args);
+    pending.set(--id, fn);
+    return id;
+  };
+  win.clearTimeout = function (key) {
+    if (!pending.delete(key)) clear(key);
+  };
+  return {
+    current: () => [...pending.keys()],
+    expire() {
+      const tasks = [...pending.values()];
+      pending.clear();
+      tasks.forEach(fn => fn());
+    }
+  };
+}
+
+for (const ui of ['modern', 'classic']) {
+  test(`${ui} 浮动朗读栏：转发按钮不误收起，原栏和通知栏状态同步到同一按钮`, async () => {
+    const t = await boot(ui);
+    try {
+      const orig = enableTts(t.doc);
+      const play = orig.querySelector('#playPauseBtn');
+      const loop = orig.querySelector('#loopBtn');
+      orig.querySelector('#rateSelect').value = '1.5';
+      play.addEventListener('click', () => {
+        play.querySelector('.play-icon').style.display = 'none';
+        play.querySelector('.pause-icon').style.display = 'inline';
+        play.setAttribute('aria-label', '暂停');
+      });
+      loop.addEventListener('click', () => {
+        loop.classList.add('active');
+        loop.innerHTML = t.win.CX_ICON('repeat-1');
+        loop.title = '循环播放当前页面（已开启）';
+        loop.setAttribute('aria-label', loop.title);
+        loop.setAttribute('aria-pressed', 'true');
+      });
+      const nav = await t.showFloat();
+      const bar = t.doc.querySelector('.cx-float-tts-bar');
+      const clonePlay = bar.querySelector('.play-pause-btn');
+      const cloneLoop = bar.querySelector('.loop-btn');
+      assert.equal(bar.querySelectorAll('[id]').length, 0);
+      assert.equal(bar.querySelector('.control-select').value, '1.5', '首次显示就匹配原语速');
+      clonePlay.click();
+      await Promise.resolve();
+      assert.ok(nav.classList.contains('show') && bar.classList.contains('show'));
+      assert.equal(clonePlay.getAttribute('aria-label'), '暂停');
+      assert.equal(clonePlay.innerHTML, play.innerHTML);
+      cloneLoop.click();
+      await Promise.resolve();
+      assert.ok(cloneLoop.classList.contains('active'));
+      assert.equal(cloneLoop.title, loop.title);
+      assert.equal(cloneLoop.getAttribute('aria-label'), loop.title);
+      assert.equal(cloneLoop.getAttribute('aria-pressed'), 'true');
+      assert.equal(cloneLoop.innerHTML, loop.innerHTML);
+
+      // 模拟原生通知栏直接改状态，无克隆 click、无图标节点增删。
+      play.classList.add('cx-paused');
+      play.querySelector('.play-icon').style.display = 'inline';
+      play.querySelector('.pause-icon').style.display = 'none';
+      play.setAttribute('aria-label', '继续');
+      loop.classList.remove('active');
+      loop.removeAttribute('aria-pressed');
+      await Promise.resolve();
+      assert.ok(clonePlay.classList.contains('cx-paused'));
+      assert.equal(clonePlay.getAttribute('aria-label'), '继续');
+      assert.equal(clonePlay.innerHTML, play.innerHTML);
+      assert.equal(cloneLoop.classList.contains('active'), false);
+      assert.equal(cloneLoop.hasAttribute('aria-pressed'), false);
+    } finally { t.close(); }
+  });
+}
+
+test('浮动进度：键盘 input/change、仅 change 和鼠标在条外松开均只提交一次', async () => {
+  const t = await boot();
+  try {
+    const orig = enableTts(t.doc).querySelector('#progressBar');
+    const events = [];
+    for (const name of ['input', 'change']) orig.addEventListener(name, () => events.push([name, orig.value]));
+    await t.showFloat();
+    const range = t.doc.querySelector('.cx-float-tts-bar .progress-bar');
+    const send = name => range.dispatchEvent(new t.win.Event(name, { bubbles: true }));
+    range.value = '27.5';
+    send('input');
+    send('change');
+    range.value = '38';
+    send('change');
+    assert.deepEqual(events, [['input', '27.5'], ['change', '27.5'], ['input', '38'], ['change', '38']]);
+
+    range.dispatchEvent(new t.win.MouseEvent('mousedown', { bubbles: true }));
+    range.value = '67';
+    send('input');
+    t.doc.body.dispatchEvent(new t.win.MouseEvent('mouseup', { bubbles: true }));
+    orig.value = '67.2'; // 播放已推进，迟到的 change 不能再次跳回 67%
+    send('change');
+    assert.deepEqual(events.filter(e => e[0] === 'change').map(e => e[1]), ['27.5', '38', '67']);
+  } finally { t.close(); }
+});
+
+test('浮动栏：交互暂停或重置 7s 计时，空闲时恢复，收起后移出焦点顺序', async () => {
+  const t = await boot();
+  try {
+    const orig = enableTts(t.doc);
+    const clock = idleClock(t.win);
+    const nav = await t.showFloat();
+    const bar = t.doc.querySelector('.cx-float-tts-bar');
+    const range = bar.querySelector('.progress-bar');
+    const rate = bar.querySelector('.control-select');
+    const initial = clock.current();
+    assert.equal(initial.length, 1);
+    bar.querySelector('.loop-btn').click();
+    assert.equal(clock.current().length, 1);
+    assert.notDeepEqual(clock.current(), initial, '点按重置倒计时');
+
+    range.getBoundingClientRect = () => ({ left: 100, width: 216 });
+    const touch = new t.win.Event('touchstart', { bubbles: true });
+    touch.touches = [{ clientX: 158 }];
+    range.dispatchEvent(touch);
+    clock.expire();
+    assert.ok(nav.classList.contains('show'), '按住不动时也不能收起');
+    assert.equal(orig.querySelector('#progressBar').value, '25');
+    range.dispatchEvent(new t.win.Event('touchend', { bubbles: true, cancelable: true }));
+    assert.equal(clock.current().length, 1, '松手重新计时');
+    rate.focus();
+    clock.expire();
+    assert.ok(bar.classList.contains('show'), '语速选择中不能收起');
+    rate.value = '1.25';
+    rate.dispatchEvent(new t.win.Event('change', { bubbles: true }));
+    assert.equal(orig.querySelector('#rateSelect').value, '1.25');
+    rate.blur();
+    nav.querySelector('.cx-float-nav-settings').focus();
+    clock.expire();
+    assert.ok(nav.classList.contains('show'), '键盘焦点在栏内不能收起');
+    t.doc.activeElement.blur();
+    clock.expire();
+    for (const el of [nav, bar]) {
+      assert.equal(el.classList.contains('show'), false);
+      assert.ok(el.hasAttribute('inert'));
+      assert.equal(el.getAttribute('aria-hidden'), 'true');
+      if (!('inert' in el)) assert.ok([...el.querySelectorAll('a,button,input,select')].every(c => c.tabIndex < 0));
+    }
+    await t.showFloat();
+    for (const el of [nav, bar]) {
+      assert.equal(el.hasAttribute('inert'), false);
+      assert.notEqual(el.getAttribute('aria-hidden'), 'true');
+    }
+  } finally { t.close(); }
+});
+
+test('浮动栏：原条隐藏时不复用旧克隆，replaceState 重绘后解绑并销毁', async () => {
+  const t = await boot();
+  try {
+    const orig = enableTts(t.doc);
+    const nav = await t.showFloat();
+    const bar = t.doc.querySelector('.cx-float-tts-bar');
+    const oldPlay = bar.querySelector('.play-pause-btn');
+    nav.querySelector('.nav-link.active').click();
+    orig.style.display = 'none';
+    await t.showFloat();
+    assert.equal(bar.classList.contains('show'), false);
+    orig.style.display = 'flex';
+    await Promise.resolve();
+    assert.equal(bar.classList.contains('show'), true, '延迟初始化时主动同步可用性');
+    const newPlay = bar.querySelector('.play-pause-btn');
+    orig.querySelector('#playPauseBtn').setAttribute('aria-label', '继续');
+    await Promise.resolve();
+    assert.notEqual(oldPlay.getAttribute('aria-label'), '继续');
+    assert.equal(newPlay.getAttribute('aria-label'), '继续');
+
+    t.win.history.replaceState(null, '', '#/2026-04/1/h');
+    const app = t.doc.getElementById('app');
+    app.innerHTML = app.innerHTML;
+    await Promise.resolve();
+    assert.equal(nav.isConnected || bar.isConnected, false);
+    assert.equal(t.doc.documentElement.classList.contains('cx-float-bars-visible'), false);
+    const next = await t.showFloat();
+    assert.ok(next.classList.contains('show'));
+    assert.equal(t.doc.querySelectorAll('.cx-float-tts-bar.show').length, 1);
   } finally { t.close(); }
 });
 

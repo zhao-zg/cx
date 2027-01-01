@@ -58,6 +58,7 @@ class HTMLGenerator:
             # 共享 JS 文件列表（所有训练通用）
             shared_js_files = [
                 'bible-dict.js',
+                'shared/tts/tts-core.js',
                 'speech.js',
                 'highlight.js',
                 'outline.js',
@@ -69,6 +70,7 @@ class HTMLGenerator:
                 'dev-console.js',
                 'sponsor-schedule.js',
                 'theme-toggle.js',
+                'sync-adapter.js',
                 'race-fastest.js',
                 'app-update.js',
                 'font-control.js',
@@ -88,7 +90,18 @@ class HTMLGenerator:
                     src_file = os.path.join(js_src_dir, js_file)
                     dst_file = os.path.join(js_dst_dir, js_file)
                     if os.path.isfile(src_file):
+                        os.makedirs(os.path.dirname(dst_file), exist_ok=True)
                         shutil.copy2(src_file, dst_file)
+
+                # 与 main.py 的 SPA 构建使用同一套同步入口和按需加载资源。
+                sync_src = os.path.join(js_src_dir, 'shared', 'sync')
+                if os.path.isdir(sync_src):
+                    shutil.copytree(sync_src, os.path.join(js_dst_dir, 'shared', 'sync'), dirs_exist_ok=True)
+                localforage = os.path.join(js_src_dir, 'vendor', 'localforage.min.js')
+                if os.path.isfile(localforage):
+                    vendor_dst = os.path.join(root_output, 'vendor')
+                    os.makedirs(vendor_dst, exist_ok=True)
+                    shutil.copy2(localforage, vendor_dst)
 
             # 复制 CSS 到根输出目录的 css/
             css_src_dir = os.path.join(static_dir, 'css')

@@ -10,6 +10,7 @@ global.localStorage = {
   setItem: function (k, v) { this._d[k] = String(v); },
   removeItem: function (k) { delete this._d[k]; }
 };
+require('../src/static/js/shared/tts/tts-core.js');
 require('../src/static/js/speech.js');
 const CXS = global.window.CXSpeech;
 const { test } = require('node:test');

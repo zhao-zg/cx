@@ -405,43 +405,39 @@
   }
 
   function showCachedDialog(backFn, initialTab) {
-    var activeTab = initialTab || 'default';
-    // 追踪哪些 Tab 已经加载过数据，避免重复请求
-    var tabLoaded = { 'default': false, history: false, 'import': false };
-
-    var _tabBtn = 'flex:1;padding:10px 4px;background:none;border:none;border-bottom:2px solid transparent;font-size:13px;cursor:pointer;font-weight:500;color:var(--text-secondary);transition:color .15s,border-color .15s;-webkit-tap-highlight-color:transparent';
-    var _tabBtnActive = 'flex:1;padding:10px 4px;background:none;border:none;border-bottom:2px solid var(--brand);font-size:13px;cursor:pointer;font-weight:600;color:var(--brand);transition:color .15s,border-color .15s;-webkit-tap-highlight-color:transparent';
+    var activeTab = initialTab === 'history' || initialTab === 'import' ? initialTab : 'default';
+    var tabStyle = 'flex:1;min-height:42px;padding:8px 4px;background:none;border:none;border-bottom:2px solid transparent;font-size:14px;cursor:pointer;font-weight:500;color:var(--text-secondary);transition:color .15s,border-color .15s;-webkit-tap-highlight-color:transparent';
+    var paneStyle = 'flex:1 1 auto;min-height:0;padding:0 16px 8px;overflow-y:auto;overscroll-behavior:contain';
 
     var dialogHtml =
-      '<div class="cx-dialog" style="max-width:440px;padding:0 0 4px;position:relative">' +
-        // 标题行
-        '<div style="padding:14px 16px 0;font-size:16px;font-weight:600;color:var(--heading)">资源管理</div>' +
+      '<div class="cx-dialog" role="dialog" aria-modal="true" aria-labelledby="cxCmTitle" style="display:flex;flex-direction:column;width:100%;max-width:440px;max-height:calc(100vh - 40px);max-height:min(84dvh,calc(100dvh - 40px));overflow:hidden;position:relative">' +
+        // 标题、页签和多选栏不参与滚动，横屏时也能直接关闭或切页。
+        '<div style="display:flex;flex:none;align-items:center;justify-content:space-between;padding:6px 12px 0 16px">' +
+          '<span id="cxCmTitle" style="font-size:16px;font-weight:600;color:var(--heading)">资源管理</span>' +
+          '<button id="cxCmCloseBtn" class="action-btn icon" style="min-height:38px">关闭</button>' +
+        '</div>' +
         // Tab 导航栏
-        '<div style="display:flex;border-bottom:1px solid var(--border);margin:6px 0 0 0">' +
-          '<button id="cxTabBtnDefault" style="' + _tabBtn + '">默认</button>' +
-          '<button id="cxTabBtnHistory" style="' + _tabBtn + '">历史</button>' +
-          '<button id="cxTabBtnImport" style="' + _tabBtn + '">导入</button>' +
+        '<div style="display:flex;flex:none;border-bottom:1px solid var(--border)">' +
+          '<button id="cxTabBtnDefault" aria-controls="cxTabDefault" style="' + tabStyle + '">默认</button>' +
+          '<button id="cxTabBtnHistory" aria-controls="cxTabHistory" style="' + tabStyle + '">历史</button>' +
+          '<button id="cxTabBtnImport" aria-controls="cxTabImport" style="' + tabStyle + '">导入</button>' +
         '</div>' +
         // 多选工具栏（仅默认/导入 Tab 可见）
-        '<div id="cxCmSelBar" style="display:none;padding:6px 16px;background:var(--surface-alt);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between">' +
-          '<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-secondary);cursor:pointer">' +
-            '<input type="checkbox" id="cxCmSelectAll" style="margin:0"> 全选' +
+        '<div id="cxCmSelBar" style="display:none;flex:none;padding:4px 16px;background:var(--surface-alt);border-bottom:1px solid var(--border);align-items:center;justify-content:space-between">' +
+          '<label style="display:inline-flex;align-items:center;min-height:36px;gap:6px;font-size:13px;color:var(--text-secondary);cursor:pointer">' +
+            '<input type="checkbox" id="cxCmSelectAll" style="margin:0;width:18px;height:18px"> 全选' +
           '</label>' +
-          '<button id="cxCmDeleteSel" class="action-btn danger icon">删除选中(0)</button>' +
+          '<button id="cxCmDeleteSel" class="action-btn danger icon" style="min-height:36px" disabled>删除选中(0)</button>' +
         '</div>' +
         // Tab 内容区
-        '<div id="cxTabDefault" style="padding:0 16px 8px;max-height:55vh;overflow-y:auto">' +
+        '<div id="cxTabDefault" style="' + paneStyle + '">' +
           '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载中…</div>' +
         '</div>' +
-        '<div id="cxTabHistory" style="display:none;padding:0 16px 8px;max-height:55vh;overflow-y:auto">' +
+        '<div id="cxTabHistory" style="display:none;' + paneStyle + '">' +
           '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载清单中…</div>' +
         '</div>' +
-        '<div id="cxTabImport" style="display:none;padding:0 16px 8px;max-height:55vh;overflow-y:auto">' +
+        '<div id="cxTabImport" style="display:none;' + paneStyle + '">' +
           '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载中…</div>' +
-        '</div>' +
-        // 底部按钮
-        '<div style="padding:8px 16px 12px">' +
-          '<button id="cxCmCloseBtn" class="action-btn">关闭</button>' +
         '</div>' +
         // 导入进度遮罩
         '<div id="cxCmImportOverlay" style="display:none;position:absolute;inset:0;background:rgba(0,0,0,.45);border-radius:inherit;align-items:center;justify-content:center;z-index:10">' +
@@ -462,7 +458,7 @@
     if (!dlg) return;
     var mask = dlg.mask;
 
-    document.getElementById('cxCmCloseBtn').addEventListener('click', dlg.close);
+    mask.querySelector('#cxCmCloseBtn').addEventListener('click', dlg.close);
 
     // ── 训练名称格式（与主页保持一致）："2024-01 国际华语特会" ─────────────
     function _trainingLabel(path, year, season, title) {
@@ -475,70 +471,75 @@
     }
 
     // ── Tab 切换 ──────────────────────────────────────────────────────────
-    var selBar       = document.getElementById('cxCmSelBar');
-    var selectAllChk = document.getElementById('cxCmSelectAll');
-    var deleteSelBtn = document.getElementById('cxCmDeleteSel');
+    var selBar       = mask.querySelector('#cxCmSelBar');
+    var selectAllChk = mask.querySelector('#cxCmSelectAll');
+    var deleteSelBtn = mask.querySelector('#cxCmDeleteSel');
+    var tabs = {
+      'default': { pane: mask.querySelector('#cxTabDefault'), button: mask.querySelector('#cxTabBtnDefault'), render: renderDefaultTab },
+      history:   { pane: mask.querySelector('#cxTabHistory'), button: mask.querySelector('#cxTabBtnHistory'), render: renderHistoryTab },
+      'import':  { pane: mask.querySelector('#cxTabImport'), button: mask.querySelector('#cxTabBtnImport'), render: renderImportTab }
+    };
 
-    function switchTab(tabId) {
-      activeTab = tabId;
-      // 更新 Tab 按钮样式
-      ['default', 'history', 'import'].forEach(function (t) {
-        var btn = document.getElementById('cxTabBtn' + (t === 'default' ? 'Default' : t === 'history' ? 'History' : 'Import'));
-        if (btn) btn.style.cssText = t === tabId ? _tabBtnActive : _tabBtn;
-      });
-      // 切换内容区显示
-      var tabMap = { 'default': 'cxTabDefault', history: 'cxTabHistory', 'import': 'cxTabImport' };
-      Object.keys(tabMap).forEach(function (t) {
-        var el = document.getElementById(tabMap[t]);
-        if (el) el.style.display = t === tabId ? '' : 'none';
-      });
-      // 多选工具栏：只对默认/导入 Tab 显示（切 Tab 时复位）
-      selBar.style.display = 'none';
-      selectAllChk.checked = false;
-      selectAllChk.indeterminate = false;
-      // 懒加载：首次切入才加载
-      if (!tabLoaded[tabId]) {
-        tabLoaded[tabId] = true;
-        if (tabId === 'default')  renderDefaultTab();
-        if (tabId === 'history')  renderHistoryTab();
-        if (tabId === 'import')   renderImportTab();
+    function refreshTab(tabId) {
+      if (!mask.parentNode) return;
+      var tab = tabs[tabId];
+      // 后台操作结束时只让原页签失效，不覆盖用户正在操作的另一页。
+      tab.loaded = tabId === activeTab;
+      if (tab.loaded) {
+        tab.render();
+        updateSelBar();
       }
     }
 
-    document.getElementById('cxTabBtnDefault').addEventListener('click', function () { switchTab('default'); });
-    document.getElementById('cxTabBtnHistory').addEventListener('click', function () { switchTab('history'); });
-    document.getElementById('cxTabBtnImport').addEventListener('click', function () { switchTab('import'); });
+    function switchTab(tabId) {
+      // 切页时清空原页的勾选；重新点击当前页签不改变选择。
+      if (activeTab !== tabId) getCheckboxes().forEach(function (b) { b.checked = false; });
+      activeTab = tabId;
+      Object.keys(tabs).forEach(function (key) {
+        var tab = tabs[key];
+        var selected = key === tabId;
+        tab.button.setAttribute('aria-pressed', String(selected));
+        tab.button.style.color = selected ? 'var(--brand)' : 'var(--text-secondary)';
+        tab.button.style.borderBottomColor = selected ? 'var(--brand)' : 'transparent';
+        tab.button.style.fontWeight = selected ? '600' : '500';
+        tab.pane.style.display = selected ? '' : 'none';
+      });
+      if (!tabs[tabId].loaded) refreshTab(tabId);
+      else updateSelBar();
+    }
+
+    Object.keys(tabs).forEach(function (key) {
+      tabs[key].button.addEventListener('click', function () { switchTab(key); });
+    });
 
     // ── 多选工具栏公共逻辑 ────────────────────────────────────────────
     function getCheckboxes() {
-      var scope = activeTab === 'default' ? 'cxTabDefault' : 'cxTabImport';
-      return Array.prototype.slice.call(
-        document.querySelectorAll('#' + scope + ' input[type=checkbox][data-path]')
-      );
+      return Array.prototype.slice.call(tabs[activeTab].pane.querySelectorAll('input[type=checkbox][data-path]'));
     }
     function updateSelBar() {
-      if (activeTab === 'history') { selBar.style.display = 'none'; return; }
       var boxes   = getCheckboxes();
       var checked = boxes.filter(function (b) { return b.checked; });
-      if (boxes.length) {
-        selBar.style.display = '';
-        deleteSelBtn.textContent   = '删除选中(' + checked.length + ')';
-        deleteSelBtn.disabled      = checked.length === 0;
-        selectAllChk.indeterminate = checked.length > 0 && checked.length < boxes.length;
-        selectAllChk.checked       = boxes.length > 0 && checked.length === boxes.length;
-      } else {
-        selBar.style.display = 'none';
-      }
+      var deleting = !!tabs[activeTab].deleting;
+      selBar.style.display = boxes.length ? 'flex' : 'none';
+      deleteSelBtn.textContent   = deleting ? '删除中…' : '删除选中(' + checked.length + ')';
+      deleteSelBtn.disabled      = deleting || checked.length === 0;
+      selectAllChk.disabled      = deleting || boxes.length === 0;
+      selectAllChk.indeterminate = checked.length > 0 && checked.length < boxes.length;
+      selectAllChk.checked       = boxes.length > 0 && checked.length === boxes.length;
     }
     selectAllChk.addEventListener('change', function () {
       getCheckboxes().forEach(function (b) { b.checked = selectAllChk.checked; });
       updateSelBar();
     });
     deleteSelBtn.addEventListener('click', function () {
+      var source = activeTab;
       var boxes = getCheckboxes().filter(function (b) { return b.checked; });
       if (!boxes.length) return;
       if (!confirm('确认删除选中的 ' + boxes.length + ' 个训练？')) return;
-      deleteSelBtn.disabled = true; deleteSelBtn.textContent = '删除中…';
+      tabs[source].deleting = true;
+      // 防止同一页签重复发起操作；完成后列表会重新渲染。
+      tabs[source].pane.querySelectorAll('input,button').forEach(function (el) { el.disabled = true; });
+      updateSelBar();
       boxes.reduce(function (p, b) {
         return p.then(function () {
           var path = b.getAttribute('data-path');
@@ -548,20 +549,18 @@
         });
       }, Promise.resolve()).then(function () {
         if (win.refreshHomeGrid) win.refreshHomeGrid();
-        if (activeTab === 'default') { tabLoaded['default'] = false; renderDefaultTab(); }
-        if (activeTab === 'import')  { tabLoaded['import'] = false; renderImportTab(); }
-      }).catch(function () {
-        if (activeTab === 'default') { tabLoaded['default'] = false; renderDefaultTab(); }
-        if (activeTab === 'import')  { tabLoaded['import'] = false; renderImportTab(); }
+      }).catch(function (err) {
+        alert('删除失败：' + (err && err.message || '请重试'));
+      }).finally(function () {
+        tabs[source].deleting = false;
+        refreshTab(source);
       });
     });
 
     // ── 默认 Tab ──────────────────────────────────────────────────────
     function renderDefaultTab() {
-      var content = document.getElementById('cxTabDefault');
-      if (!content) return;
+      var content = tabs['default'].pane;
       content.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载中…</div>';
-      selBar.style.display = 'none';
 
       var sources = _loadSources();
 
@@ -698,7 +697,7 @@
               : '';
             html +=
               '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)">' +
-                '<input type="checkbox" data-path="' + escAttr(tr.path) + '" data-src="default" style="flex-shrink:0;margin:0;width:15px;height:15px">' +
+                '<input type="checkbox" aria-label="选择 ' + escAttr(label) + '" data-path="' + escAttr(tr.path) + '" data-src="default" style="flex-shrink:0;margin:0;width:18px;height:18px">' +
                 '<div style="flex:1;min-width:0;overflow:hidden">' +
                   '<div style="font-size:13px;font-weight:500;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
                     escHtml(label) + badge +
@@ -720,7 +719,7 @@
             var path = btn.getAttribute('data-path');
             var rowEl = btn.parentElement;
             restoreInitialTraining(path, rowEl, function () {
-              tabLoaded['default'] = false; renderDefaultTab();
+              refreshTab('default');
             });
           });
         });
@@ -744,11 +743,12 @@
                     'style="font-size:12px;padding:3px 10px;flex-shrink:0">' + (window.CX_ICON ? window.CX_ICON('refresh-cw') : '') + ' 重新安装</button>';
                 rowEl.querySelector('.cx-restore-initial').addEventListener('click', function () {
                   restoreInitialTraining(path, rowEl, function () {
-                    tabLoaded['default'] = false; renderDefaultTab();
+                    refreshTab('default');
                   });
                 });
+                updateSelBar();
               } else {
-                tabLoaded['default'] = false; renderDefaultTab();
+                refreshTab('default');
               }
             });
           });
@@ -760,8 +760,7 @@
 
     // ── 历史 Tab ──────────────────────────────────────────────────────
     function renderHistoryTab() {
-      var content = document.getElementById('cxTabHistory');
-      if (!content) return;
+      var content = tabs.history.pane;
       content.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载清单中…</div>';
 
       fetchManifest().then(function (manifest) {
@@ -922,10 +921,8 @@
 
     // ── 导入 Tab ──────────────────────────────────────────────────────
     function renderImportTab() {
-      var content = document.getElementById('cxTabImport');
-      if (!content) return;
+      var content = tabs['import'].pane;
       content.innerHTML = '<div style="text-align:center;padding:24px 0;color:var(--text-secondary)">加载中…</div>';
-      selBar.style.display = 'none';
 
       function doImport() {
         if (!win.CXLocalImport) { alert('导入模块未加载'); return; }
@@ -965,7 +962,7 @@
             }).then(function () {
               if (overlay) overlay.style.display = 'none';
               if (win.refreshHomeGrid) win.refreshHomeGrid();
-              tabLoaded['import'] = false; renderImportTab();
+              refreshTab('import');
             }).catch(function (err) {
               if (overlay) overlay.style.display = 'none';
               alert('导入失败：' + err.message);
@@ -1015,7 +1012,7 @@
           }).then(function (result) {
             if (overlay) overlay.style.display = 'none';
             if (win.refreshHomeGrid) win.refreshHomeGrid();
-            tabLoaded['import'] = false; renderImportTab();
+            refreshTab('import');
           }).catch(function (err) {
             if (overlay) overlay.style.display = 'none';
             alert('EPUB 导入失败：' + (err && err.message ? err.message : '解析错误'));
@@ -1049,14 +1046,15 @@
           localImports.slice().sort(function (a, b) {
             return b.path.replace(/^local-/, '').localeCompare(a.path.replace(/^local-/, ''));
           }).forEach(function (item) {
+            var label = _trainingLabel(item.path, item.year, item.season, item.title);
             var sub = (item.chapter_count || 0) + ' 篇';
             if (item.importedAt) sub += ' · ' + new Date(item.importedAt).toLocaleDateString('zh-CN');
             html +=
               '<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)">' +
-                '<input type="checkbox" data-path="' + escAttr(item.path) + '" data-src="local" style="flex-shrink:0;margin:0;width:15px;height:15px">' +
+                '<input type="checkbox" aria-label="选择 ' + escAttr(label) + '" data-path="' + escAttr(item.path) + '" data-src="local" style="flex-shrink:0;margin:0;width:18px;height:18px">' +
                 '<div style="flex:1;min-width:0;overflow:hidden">' +
                   '<div style="font-size:13px;font-weight:500;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-                    escHtml(_trainingLabel(item.path, item.year, item.season, item.title)) +
+                    escHtml(label) +
                     ' <span class="cx-rp-badge local">本地</span>' +
                   '</div>' +
                   '<div style="font-size:11px;color:var(--text-secondary);margin-top:1px">' + sub + '</div>' +
@@ -1067,9 +1065,9 @@
         }
         content.innerHTML = html;
 
-        var importFileBtn = document.getElementById('cxTabImportFileBtn');
+        var importFileBtn = content.querySelector('#cxTabImportFileBtn');
         if (importFileBtn) importFileBtn.addEventListener('click', doImport);
-        var importEpubBtn = document.getElementById('cxTabImportEpubBtn');
+        var importEpubBtn = content.querySelector('#cxTabImportEpubBtn');
         if (importEpubBtn) importEpubBtn.addEventListener('click', doEpubImport);
 
         updateSelBar();
@@ -1083,7 +1081,7 @@
             if (win.CXLocalImport) {
               win.CXLocalImport.deleteImport(path).then(function () {
                 if (win.refreshHomeGrid) win.refreshHomeGrid();
-                tabLoaded['import'] = false; renderImportTab();
+                refreshTab('import');
               });
             }
           });

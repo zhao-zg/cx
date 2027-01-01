@@ -23,21 +23,35 @@
     return '<button type="button" id="cx-search-btn" class="nav-link" title="搜索" aria-label="搜索">' +
       (cxIcon('search') || '搜索') + '</button>';
   }
-  function headerH1(text) {
-    return '<h1>' + escText(text) + '</h1>';
+  // 界面风格：classic = 旧版界面（设置面板「界面风格」写入 localStorage.cx_ui_style）
+  function isClassicUi() {
+    try {
+      if (win.CX_IS_CLASSIC_UI) return !!win.CX_IS_CLASSIC_UI();
+      return !!(win.document && win.document.documentElement &&
+        win.document.documentElement.getAttribute('data-ui-style') === 'classic');
+    } catch (e) { return false; }
+  }
+  function headerH1(text, iconName) {
+    // 经典界面：目录/标语/诗歌页的 h1 保留旧版 logo-mark 图标
+    var mark = iconName ? '<span class="logo-mark" aria-hidden="true">' + cxIcon(iconName) + '</span>' : '';
+    return '<h1>' + mark + escText(text) + '</h1>';
+  }
+  // 经典界面页头副标题（目录/标语/诗歌页）：年份-季节
+  function headerSubtitle(training) {
+    if (!training) return '';
+    return '<div class="subtitle">' + escText(training.year + '-' + training.season) + '</div>';
   }
   function trainingKicker(training) {
     if (!training) return '';
     var season = String(training.season || '').trim();
-    var parts = season ? season.split(/\s+/) : [];
-    var month = /^\d{1,2}$/.test(parts[0] || '') ? parts[0] : '';
-    var label = month ? parts.slice(1).join(' ') : season;
-    var ym = training.year ? String(training.year) + (month ? '-' + month : '') : '';
-    return [ym, label].filter(function(s){ return !!s; }).join(' · ');
+    var label = season.replace(/^\d{1,2}(?:\s+|$)/, '');
+    return [training.year, label || training.title].filter(function(s){ return !!s; }).join(' · ');
   }
   function headerKicker(training) {
+    // 经典界面无页头 kicker（小红书式刊头为 2026-12 改版新增）
+    if (isClassicUi()) return '';
     var kicker = trainingKicker(training);
-    return kicker ? '<p class="header-kicker">' + escText(kicker) + '</p>' : '';
+    return '<p class="header-kicker">' + escText(kicker) + '</p>';
   }
 
   function wrapRefs(text, ctx) {
@@ -116,6 +130,15 @@
   var _scrollSaveTimer = null;
   var _scrollSaveHandler = null;
   var _scrollPageKey = null;  // 当前页面的 per-page 滚动键（cx 分页器视图除外均有）
+  var _syncedScrollKey = null;
+
+  // 同步后刷新/切后台不能用旧视口覆盖新进度；用户继续滚动则照常保存。
+  function preserveSyncedScroll(key) {
+    if (key !== _scrollPageKey) return;
+    if (_scrollSaveTimer) { clearTimeout(_scrollSaveTimer); _scrollSaveTimer = null; }
+    _syncedScrollKey = key;
+    win.addEventListener('scroll', function() { _syncedScrollKey = null; }, {once: true});
+  }
 
   // ── 回到顶部悬浮按钮（仅正文阅读页启用）───────────────────────────────
   // 与浮动导航栏/朗读栏共用时机规则：
@@ -445,10 +468,10 @@
         '<button class="control-btn loop-btn" id="loopBtn" title="只播放当前页面" aria-label="只播放当前页面">' + cxIcon('repeat') + '</button>' +
         '<div class="progress-section">' +
           '<div class="progress-column">' +
-            '<input type="range" id="progressBar" class="progress-bar" min="0" max="100" value="0" step="0.1">' +
+            '<input type="range" id="progressBar" class="progress-bar" aria-label="朗读进度" min="0" max="100" value="0" step="0.1">' +
             '<span class="speech-time" id="speechTime">00:00 / 00:00</span>' +
           '</div>' +
-          '<select id="rateSelect" class="control-select" title="语速">' +
+          '<select id="rateSelect" class="control-select" title="语速" aria-label="朗读语速">' +
             '<option value="0.5">0.5x</option>' +
             '<option value="0.75">0.75x</option>' +
             '<option value="1" selected>1x</option>' +
@@ -460,33 +483,42 @@
       '</div>';
   }
 
+  function homeLink() {
+    var label = isClassicUi() ? '返回主页' : cxIcon('arrow-left') + '首页';
+    return '<a href="javascript:void(0)" class="nav-link" title="返回主页" onclick="CXRouter.navigate(\'\')">' + label + '</a>';
+  }
+
+  // 标签、目录记忆和书签共用可用视图，旧资源/异机进度可能没有原来的页签。
+  var viewNames = {cv:'纲目', cx:'晨读', h:'听抄', ts:'详情', sg:'诗歌', zs:'职事信息', burden:'负担'};
+  function chapterViews(chapter) {
+    var views = ['cv'];
+    if ((chapter.message_content && chapter.message_content.length) || chapter.has_listen_block) views.push('h');
+    if (chapter.morning_revivals && chapter.morning_revivals.length) views.push('cx');
+    if (hasBurdenContent(chapter)) views.push('burden');
+    if (chapter.hymn_number || chapter.hymn_image || (chapter.hymn_lyrics && chapter.hymn_lyrics.length)) views.push('sg');
+    if (chapter.ministry_excerpt && String(chapter.ministry_excerpt).trim()) views.push('zs');
+    return views;
+  }
+
+  function readingView(chapter, saved) {
+    var views = chapterViews(chapter);
+    if (saved === 'ts' && chapter.detail_sections && chapter.detail_sections.length) return saved;
+    if (views.indexOf(saved) !== -1) return saved;
+    return views.indexOf('cx') !== -1 ? 'cx' : 'cv';
+  }
+
   function buildPageNavigation(batchPath, chapter, activeView, training) {
     var num = chapter.number;
-    // 面包屑
-    var trainingTitle = training && training.title ? training.title : '';
     function link(view, label) {
       var act = (view === activeView || (view === 'h' && activeView === 'ts')) ? ' active' : '';
       return '<a href="javascript:void(0)" class="nav-link' + act + '" title="' + label + '" onclick="CXRouter.navigate(\'' +
         escAttr(batchPath) + '/' + num + '/' + view + '\')">' + label + '</a>';
     }
-    var html = '<div class="page-navigation">';
-    html += '<a href="javascript:void(0)" class="nav-link" title="返回目录" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '\')">返回</a>';
-    html += link('cv', '纲目');
-    if ((chapter.message_content && chapter.message_content.length > 0) || chapter.has_listen_block) {
-      html += link('h', '听抄');
-    }
-    if (chapter.morning_revivals && chapter.morning_revivals.length > 0) {
-      html += link('cx', '晨读');
-    }
-    if (hasBurdenContent(chapter)) {
-      html += link('burden', '负担');
-    }
-    if (chapter.hymn_number || chapter.hymn_image || (chapter.hymn_lyrics && chapter.hymn_lyrics.length)) {
-      html += link('sg', '诗歌');
-    }
-    if (chapter.ministry_excerpt && String(chapter.ministry_excerpt).trim()) {
-      html += link('zs', '职事');
-    }
+    var html = '<div class="page-navigation" role="navigation" aria-label="篇章视图">';
+    html += '<a href="javascript:void(0)" class="nav-link" title="返回目录" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '\')">' + (isClassicUi() ? '' : cxIcon('arrow-left')) + '返回</a>';
+    chapterViews(chapter).forEach(function(view) {
+      html += link(view, view === 'zs' ? '职事' : viewNames[view]);
+    });
     html += navSearchButton();
     html += '</div>';
     html += buildBottomControlBar();
@@ -509,7 +541,8 @@
 
   function buildFooter(training) {
     if (!training) return '';
-    return '<div class="footer"><p>' + escText(training.year + '-' + training.season) + '</p></div>';
+    var label = isClassicUi() ? training.year + '-' + training.season : trainingKicker(training);
+    return '<div class="footer"><p>' + escText(label) + '</p></div>';
   }
 
   // ── 纲目递归（cv 视图 + 晨读 outline）─────────────────────────────────
@@ -524,6 +557,24 @@
     var next = win.CXRef.scanCtx(text, box.val);
     if (next) box.val = next;
   }
+
+  // 只隔离编号，题文仍直接挂在朗读段落下，便于按句高亮。全角空格也参与划线坐标，不能删。
+  function outlinePrefix(level, subId, collapsed) {
+    var gap = '<span class="outline-gap">\u3000</span>';
+    if (!subId) return level ? '<span class="outline-number">' + escText(level) + '</span>' + gap : gap;
+    return '<span class="outline-number outline-lvl-toggle' + (collapsed ? '' : ' expanded') +
+      '" role="button" tabindex="0" aria-label="' + escAttr((level || '') + ' 子纲目') +
+      '" aria-expanded="' + !collapsed + '" aria-controls="' + escAttr(subId) +
+      '" data-toggle-for="' + escAttr(subId) + '" onclick="toggleSection(this.dataset.toggleFor)">' +
+      escText(level) + '</span>' + gap;
+  }
+
+  document.addEventListener('keydown', function(e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('outline-lvl-toggle')) {
+      e.preventDefault();
+      if (!e.repeat) e.target.click();
+    }
+  });
 
   function renderOutlineSection(sec, depth, parentId, defaultCollapsed, idPrefix, ctx, enSec) {
     parentId = parentId || '';
@@ -544,32 +595,20 @@
     var hasChildren = sec.children && sec.children.length > 0;
     var lvCls = outlineLevelClass(sec.level);
     var titleKey = sec.level + '\u3000' + sec.title;
-    // 若有子节点：前缀单独渲染为可点击 span，标题用 wrapRefs
-    var titleHtml;
-    if (hasChildren) {
-      var subId = 'subsection-' + sectionId;
-      titleHtml = '<span class="outline-lvl-toggle' + (defaultCollapsed ? '' : ' expanded') +
-        '" data-toggle-for="' + escAttr(subId) + '" onclick="toggleSection(\'' + escAttr(subId) + '\')">' +
-        escText(sec.level) + '</span>\u3000' + wrapRefs(sec.title, box.val);
-    } else {
-      titleHtml = wrapRefs(titleKey, box.val);
-    }
+    var subId = hasChildren ? 'subsection-' + sectionId : '';
+    var titleHtml = outlinePrefix(sec.level, subId, defaultCollapsed) + wrapRefs(sec.title, box.val);
     scanCtxBox(titleKey, box);
     // 英中对照：EN 段（toggle span 复用同一 subId，两侧行均可点击折叠）
     if (enPair) {
-      var enTitleHtml;
-      if (hasChildren) {
-        enTitleHtml = '<span class="outline-lvl-toggle' + (defaultCollapsed ? '' : ' expanded') +
-          '" data-toggle-for="' + escAttr(subId) + '" onclick="toggleSection(\'' + escAttr(subId) + '\')">' +
-          escText(enPair.level || '') + '</span>\u3000' + wrapEn(enPair.title, enCtx);
-      } else {
-        enTitleHtml = escText(enPair.level ? enPair.level + '\u3000' : '') + wrapEn(enPair.title, enCtx);
-      }
+      var prefix = hasChildren || enPair.level ? outlinePrefix(enPair.level, subId, defaultCollapsed) : '';
+      var enTitleHtml = prefix + wrapEn(enPair.title, enCtx);
       titleHtml = pairHtml(enTitleHtml, titleHtml);
     }
 
     var html = '<div class="section" id="section-' + escAttr(sectionId) + '" data-level="' + depth + '">';
-    html += '<div class="outline-item ' + lvCls + '">';
+    // 「拾壹」「十一」以及较长的罗马数字要给箭头额外留位。
+    var wide = String(sec.level || '').length > 1 || (enPair && String(enPair.level || '').length > 2);
+    html += '<div class="outline-item ' + lvCls + (wide ? ' outline-wide' : '') + '">';
     html += titleHtml;
     html += '</div>';
     if (sec.content && sec.content.length) {
@@ -684,9 +723,9 @@
     }
 
     var controls = '<div class="outline-level-controls">' +
-      '<button class="level-btn" onclick="expandToLevel(1)" title="只显示大纲（一级）">大纲</button>' +
-      '<button class="level-btn" onclick="expandToLevel(2)" title="显示大纲和中纲（一二级）">大中纲</button>' +
-      '<button class="level-btn active" onclick="expandToLevel(4)" title="显示全部内容">全部</button>' +
+      '<button class="level-btn" data-max-level="1" aria-pressed="false" onclick="expandToLevel(1)" title="只显示大纲（一级）">大纲</button>' +
+      '<button class="level-btn" data-max-level="2" aria-pressed="false" onclick="expandToLevel(2)" title="显示大纲和中纲（一二级）">大中纲</button>' +
+      '<button class="level-btn active" data-max-level="all" aria-pressed="true" onclick="expandToLevel()" title="显示全部内容">全部</button>' +
       '</div>';
 
     var sections = '';
@@ -849,7 +888,7 @@
           var imgUrl = hymnUrl(images[i]);
           var allUrls = images.map(function(p) { return escAttr(JSON.stringify(hymnUrl(p))); }).join(',');
           inner += '<div class="hymn-image">' +
-            '<img src="' + imgUrl + '" alt="诗歌第' + (i + 1) + '页" class="hymn-img-clickable"' +
+            '<img src="' + imgUrl + '" alt="诗歌第' + (i + 1) + '页" class="hymn-img-clickable" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="imageViewer"' +
             ' onclick="window.openImageViewer&&openImageViewer(this.src,[' + allUrls + '],' + i + ')">' +
             '</div>';
         }
@@ -858,7 +897,7 @@
       } else if (images.length === 1) {
         var imgUrl = hymnUrl(images[0]);
         inner += '<div class="hymn-image">' +
-          '<img src="' + imgUrl + '" alt="诗歌内容" class="hymn-img-clickable" onclick="window.openImageViewer&&openImageViewer(this.src)">' +
+          '<img src="' + imgUrl + '" alt="诗歌内容" class="hymn-img-clickable" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="imageViewer" onclick="window.openImageViewer&&openImageViewer(this.src)">' +
           '<p class="click-hint">' + cxIcon('expand') + ' 点击图片放大查看</p>' +
           '</div>';
       }
@@ -1036,7 +1075,7 @@
 
   // ── 视图: cx（晨读）────────────────────────────────────────────────────
 
-  function renderCx(batchPath, chapter, training, chEn) {
+  function renderCx(batchPath, chapter, training, chEn, resume) {
     var nav = buildPageNavigation(batchPath, chapter, 'cx', training);
     var header = buildChapterHeader(chapter, chEn, training);
     var revivals = chapter.morning_revivals || [];
@@ -1200,8 +1239,19 @@
     var initialPage = (bmDayVal >= 0) ? bmDayVal
       : (apDayVal >= 0 ? apDayVal
       : (speechDayVal >= 0 ? speechDayVal : currentWeekdayIdx()));
+    // 仅书签跳转或切换界面恢复原位置，常规打开仍按上面的顺序定位。
+    if (resume && Number.isInteger(resume.day) && resume.day >= 0 && resume.day < revivals.length) {
+      initialPage = resume.day;
+    } else {
+      resume = null;
+    }
     if (initialPage >= revivals.length) initialPage = 0;
-    setTimeout(function(){ initDayPager(initialPage); }, 0);
+    var pager = getApp().querySelector('.pages-container');
+    setTimeout(function(){
+      if (!pager || !pager.isConnected) return;
+      initDayPager(initialPage);
+      if (resume) restoreDayPosition(pager, resume);
+    }, 0);
   }
 
   // ── 天翻页（晨读）─ 与 morning_revival.html 内嵌脚本一致 ──────────
@@ -1214,9 +1264,12 @@
   // 高度正确，所以症状是"有时候不显示"。这里用 ResizeObserver 实时跟随。
   var _pagerObserver = null;
   var _pagerSyncHeight = null;
+  var _pagerCleanup = null;
+  var _afterScriptures = null;
 
   document.addEventListener('cx:scriptureBlocksRendered', function () {
     if (_pagerSyncHeight) _pagerSyncHeight();
+    if (_afterScriptures) _afterScriptures();
   });
   // 页面从后台恢复 / 冷启动深链完成布局时补一次（后台渲染时测量值为 0）
   document.addEventListener('visibilitychange', function () {
@@ -1227,6 +1280,9 @@
   });
 
   function releasePagerObserver() {
+    if (_pagerCleanup) _pagerCleanup();
+    _pagerCleanup = null;
+    _afterScriptures = null;
     if (_pagerObserver) {
       try { _pagerObserver.disconnect(); } catch (e) {}
       _pagerObserver = null;
@@ -1294,14 +1350,21 @@
     }
 
     function showPage(idx, scroll) {
-      if (idx < 0 || idx >= totalPages) return;
+      if (idx < 0 || idx >= totalPages || !container.isConnected || pages[idx].classList.contains('is-active')) return;
       if (win.CXSpeech && win.CXSpeech.cancel) try { win.CXSpeech.cancel(); } catch(e) {}
       currentPage = idx;
-      setTrack(-currentPage * 100, true);
+      setTrack(-currentPage * 100, scroll !== undefined);
       // 每次翻页也重置各 day-page 的 scrollTop，防止浏览器跟随选区时把内容滚走
-      pages.forEach(function(p) { p.scrollTop = 0; p.scrollLeft = 0; });
-      pages.forEach(function(p, i){ p.classList.toggle('is-active', i === currentPage); });
-      dayLinks.forEach(function(l, i){ l.classList.toggle('active', i === currentPage); });
+      pages.forEach(function(p, i){
+        p.scrollTop = 0; p.scrollLeft = 0;
+        p.classList.toggle('is-active', i === currentPage);
+        // 避免 Tab 键聚焦屏幕外其他天的编号或经文，使翻页容器意外滚动。
+        p.toggleAttribute('inert', i !== currentPage);
+      });
+      dayLinks.forEach(function(l, i){
+        l.classList.toggle('active', i === currentPage);
+        l.setAttribute('aria-pressed', String(i === currentPage));
+      });
       // 翻页时清除可能残留的跨天选区，确保不会带到新页面
       try {
         var sel = win.getSelection();
@@ -1381,7 +1444,8 @@
       else setTrack(-currentPage * 100, true);
     });
 
-    document.addEventListener('keydown', function(e){
+    function onPagerKey(e) {
+      if (e.defaultPrevented || (e.target.closest && e.target.closest('[role="dialog"]'))) return;
       // 焦点在表单控件（进度条/倍速/搜索框等）时，方向键留给控件本身，
       // 不再劫持为翻页（否则拖动/微调进度条会误触翻页并取消朗读）
       var t = e.target;
@@ -1389,10 +1453,15 @@
                 t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (e.key === 'ArrowLeft' && prevBtn) prevBtn.click();
       else if (e.key === 'ArrowRight' && nextBtn) nextBtn.click();
-    });
+    }
 
-    showPage(initialPage || 0, false);
+    showPage(initialPage || 0);
+    document.addEventListener('keydown', onPagerKey);
     win.addEventListener('resize', updateHeight);
+    _pagerCleanup = function() {
+      document.removeEventListener('keydown', onPagerKey);
+      win.removeEventListener('resize', updateHeight);
+    };
 
     // ── 字体加载及延迟渲染后重新计算高度，防止底部内容被 overflow:hidden 截断 ──
     function _forceUpdateHeight() {
@@ -1516,6 +1585,72 @@
     });
   }
 
+  // 书签跳转和界面切换的位置仅供匹配的下一次导航使用。
+  var pendingResume = null;
+  var dayBlocks = '.outline-item,.outline-content-text,.feeding-scripture,.scripture-block-static,.content-text,h4';
+
+  // 界面切换会改变排版，优先定位到屏幕上缘的同一段，未到正文时才使用像素位置。
+  function dayPosition(page) {
+    var position = { day: Number(page.dataset.page), y: win.scrollY || 0 };
+    if (page.getBoundingClientRect().top > 0) return position;
+    var blocks = page.querySelectorAll(dayBlocks);
+    for (var i = 0; i < blocks.length; i++) {
+      var rect = blocks[i].getBoundingClientRect();
+      if (rect.bottom > 0 && rect.height) {
+        position.block = i;
+        position.offset = rect.top;
+        break;
+      }
+    }
+    return position;
+  }
+
+  function restoreDayPosition(pager, position) {
+    var page = pager.querySelector('.day-page.is-active');
+    if (!page || !position.y) return;
+    requestAnimationFrame(function() {
+      requestAnimationFrame(function() {
+        if (!page.isConnected || !page.classList.contains('is-active') || !page.getClientRects().length) return;
+        var block = page.querySelectorAll(dayBlocks)[position.block];
+        function alignBlock() {
+          return win.scrollY + block.getBoundingClientRect().top - position.offset;
+        }
+        win.scrollTo(0, block ? alignBlock() : position.y);
+        // 冷启动的经文注号异步插入，可能使上方多出一行；用户已滚动时不再校准。
+        var unrendered = '.scripture-block-static[data-refs]:not([data-rendered])';
+        if (block && page.querySelector(unrendered)) {
+          var initialY = win.scrollY;
+          _afterScriptures = function() {
+            if (page.querySelector(unrendered)) return;
+            _afterScriptures = null;
+            if (win.scrollY === initialY && page.classList.contains('is-active') && block.getClientRects().length) {
+              win.scrollTo(0, alignBlock());
+            }
+          };
+        }
+      });
+    });
+  }
+
+  function saveStylePosition() {
+    var page = getApp().querySelector('.day-page.is-active');
+    if (!page || !win.CXRouter || !page.getClientRects().length) return;
+    var position = dayPosition(page);
+    position.route = win.CXRouter.currentPath();
+    try { sessionStorage.setItem('cx_style_position', JSON.stringify(position)); } catch(e) {}
+  }
+
+  function takeResume(route) {
+    var target = pendingResume;
+    pendingResume = null;
+    try {
+      var stored = sessionStorage.getItem('cx_style_position');
+      sessionStorage.removeItem('cx_style_position');
+      if (!target && stored) target = JSON.parse(stored);
+    } catch(e) {}
+    return target && target.route === route ? target : null;
+  }
+
   // ── 设置内容并初始化全部功能 ─────────────────────────────────────────
 
   function setContent(html, viewType, batchPath, chapter, training) {
@@ -1557,9 +1692,7 @@
 
     try { if(window.Capacitor||window.navigator.standalone||(window.matchMedia&&(window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: minimal-ui)').matches))){sessionStorage.setItem('cx_access','ok');try{document.cookie='cx_access=ok;path=/;max-age=31536000;samesite=lax';}catch(e){};} } catch(e) {}
     setMeta(training);
-    document.title = '第' + (chapter ? chapter.number : '') + '篇 - ' + ({
-      cv:'纲目', cx:'晨读', h:'听抄', ts:'详情', sg:'诗歌', zs:'职事信息', burden:'负担'
-    }[viewType] || '');
+    document.title = '第' + (chapter ? chapter.number : '') + '篇 - ' + (viewNames[viewType] || '');
 
     win.CX_TRAINING_PATH = batchPath;  /* 告知 scripture-popup.js 当前训练路径，用于加载 scriptures-data.json */
     if (win.CXScripturePopup && win.CXScripturePopup.init) try { win.CXScripturePopup.init(); } catch(e){}
@@ -1634,12 +1767,27 @@
 
   // ── TTS 初始化 ──────────────────────────────────────────────────────────
 
+  var speechInitTimer = null, viewGeneration = 0;
+  // 同篇换视图和返回目录都可能走 replaceState，不能等 hashchange 或新页加载成功才停播。
+  // 在旧 DOM 仍在时保存断点；旧训练/双语请求也不能回来重新绑定这一组控件。
+  function beginView() {
+    viewGeneration++;
+    clearInterval(speechInitTimer);
+    releasePagerObserver();
+    if (win.CXSpeech && win.CXSpeech.destroy) win.CXSpeech.destroy();
+    return viewGeneration;
+  }
+
   function initSpeechForView(viewType, chapter, batchPath) {
+    clearInterval(speechInitTimer);
+    var bar = document.getElementById('bottomControlBar');
+    if (!bar || !document.getElementById('playPauseBtn')) {
+      if (win.CXSpeech && win.CXSpeech.destroy) win.CXSpeech.destroy();
+      return;
+    }
     function tryInit() {
+      if (bar.isConnected === false) return true;
       if (!win.CXSpeech || !win.CXSpeech.init) return false;
-      var bar = document.getElementById('bottomControlBar');
-      var btn = document.getElementById('playPauseBtn');
-      if (!bar || !btn) return true;
       // TTS 语言跟随阅读模式：英中/纯英文读英文，中文显式 zh-CN
       var lang = _needEnchs() ? 'en-US' : 'zh-CN';
       // 朗读进度持久化 key：按批次/篇/视图隔离；缺任一要素则不启用持久化
@@ -1650,12 +1798,12 @@
     }
     if (!tryInit()) {
       var attempts = 0;
-      var t = setInterval(function(){ if (tryInit() || ++attempts > 50) clearInterval(t); }, 100);
+      speechInitTimer = setInterval(function(){ if (tryInit() || ++attempts > 50) clearInterval(speechInitTimer); }, 100);
     }
   }
 
   // 返回 [{el}] 供 speech.js 做朗读和高亮映射。
-  // 遍历顺序决定朗读顺序，speech.js 的 buildAll 负责文本提取和坐标计算。
+  // 遍历顺序决定朗读顺序，speech.js 负责文本提取并交共享内核生成坐标。
   function buildGetElements(viewType, chapter) {
     return function() {
       var segs = [];
@@ -1774,7 +1922,13 @@
 
   function initSearchBtn() {
     // 当前可见容器内的搜索按钮（每次重渲染后都要绑定）
-    var btns = document.querySelectorAll('#cx-search-btn');
+    var active = getApp().querySelector('.page-navigation .nav-link.active');
+    if (active) {
+      active.setAttribute('aria-current','page');
+      // 重复点击不重建整篇，否则会跳回页首并丢掉手选的晨读天。
+      if (!/\/ts$/.test(win.location.hash)) active.onclick = function(e){ e.preventDefault(); };
+    }
+    var btns = getApp().querySelectorAll('#cx-search-btn');
     btns.forEach(function(btn){
       if (btn._cxSearchBound) return;
       btn._cxSearchBound = true;
@@ -1809,8 +1963,10 @@
     var home = document.getElementById('homeView');
     var visible = (app && app.style.display !== 'none') ? app : home;
     if (!visible) return;
-    var header = visible.querySelector('.header');
-    var container = header || visible.querySelector('.container');
+    // 经典界面：设置按钮按旧版挂在 .container 上；新版挂在 .header 上以对齐页头
+    var container = isClassicUi()
+      ? visible.querySelector('.container')
+      : (visible.querySelector('.header') || visible.querySelector('.container'));
     if (container && btn.parentElement !== container) {
       container.appendChild(btn);
     }
@@ -1819,6 +1975,7 @@
   // ── 批次目录页 ──────────────────────────────────────────────────────────
 
   function renderBatchIndex(batchPath) {
+    var generation = beginView();
     backTopDisable(); // 目录/列表页不显示回到顶部按钮
     // 离开听抄等章节页前，丢弃还未提交的 scroll 防抖 timer，避免 scrollTo(0,0) 触发的 scroll
     // 事件在 300ms 后把 scrollY=0 写回 cx_h_scroll 键，覆盖用户的记忆位置
@@ -1831,17 +1988,18 @@
 
     loadTraining(batchPath)
       .then(function(training) {
+        if (generation !== viewGeneration) return;
         try { if(window.Capacitor||window.navigator.standalone||(window.matchMedia&&(window.matchMedia('(display-mode: standalone)').matches||window.matchMedia('(display-mode: fullscreen)').matches||window.matchMedia('(display-mode: minimal-ui)').matches))){sessionStorage.setItem('cx_access','ok');try{document.cookie='cx_access=ok;path=/;max-age=31536000;samesite=lax';}catch(e){};} } catch(e){}
         setMeta(training);
 
         var h1Text = training.subtitle || training.title;
+        var classicIndex = isClassicUi();
         var chapterCount = (training.chapters && training.chapters.length) || 0;
-        var issueHtml = chapterCount
-          ? '<div class="page-issue"><b>' + chapterCount + '</b><span>篇</span></div>'
+        var issueHtml = !classicIndex && chapterCount
+          ? '<span class="page-issue">' + chapterCount + ' 篇</span>'
           : '';
 
-        var navLinks = '<a href="javascript:void(0)" class="nav-link" title="返回主页" onclick="CXRouter.navigate(\'\')">返回主页</a>' +
-          '<a href="javascript:void(0)" class="nav-link active" title="目录">目录</a>';
+        var navLinks = homeLink() + '<a href="javascript:void(0)" class="nav-link active" title="目录">目录' + issueHtml + '</a>';
         if (training.mottos && training.mottos.length) {
           navLinks += '<a href="javascript:void(0)" class="nav-link" title="标语" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '/motto\')">标语</a>';
         }
@@ -1853,7 +2011,7 @@
         var tocItems = (training.chapters || []).map(function(ch) {
           var savedView = '';
           try { savedView = localStorage.getItem('cx_chapter_view:' + batchPath + '/' + ch.number) || ''; } catch(e){}
-          var defView = savedView || ((ch.morning_revivals && ch.morning_revivals.length > 0) ? 'cx' : 'cv');
+          var defView = readingView(ch, savedView);
           return '<a href="javascript:void(0)" class="toc-item" onclick="CXRouter.navigate(\'' +
             escAttr(batchPath) + '/' + ch.number + '/' + defView + '\')" data-chapter="' + ch.number + '">' +
             '<span class="toc-num">第' + ch.number + '篇</span>' +
@@ -1862,14 +2020,13 @@
             '</a>';
         }).join('');
 
+        var indexHeaderHtml = classicIndex
+          ? '<div class="header">' + headerH1(h1Text, 'list') + headerSubtitle(training) + '</div>'
+          : '<div class="header">' + headerKicker(training) +
+            '<div class="headline-row">' + headerH1(h1Text) + '</div>' +
+            '</div>';
         var html = '<div class="container">' +
-          '<div class="header">' +
-          headerKicker(training) +
-          '<div class="headline-row">' +
-          headerH1(h1Text) +
-          issueHtml +
-          '</div>' +
-          '</div>' +
+          indexHeaderHtml +
           '<div class="content"><div class="index-page">' +
           '<div class="page-navigation">' + navLinks + '</div>' +
           '<div class="toc-list">' + tocItems + '</div>' +
@@ -1904,6 +2061,7 @@
         } catch(e){}
       })
       .catch(function(err) {
+        if (generation !== viewGeneration) return;
         var isCapacitor = !!(win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform());
         var packHint = isCapacitor
           ? '<p style="font-size:13px;color:var(--text-secondary)">此训练可能需要下载历史资源包</p>' +
@@ -1956,6 +2114,7 @@
   }
 
   function renderMotto(batchPath) {
+    var generation = beginView();
     backTopDisable(); // 语录页不显示回到顶部按钮
     if (_scrollSaveTimer) { clearTimeout(_scrollSaveTimer); _scrollSaveTimer = null; }
     if (_scrollSaveHandler) { win.removeEventListener('scroll', _scrollSaveHandler); _scrollSaveHandler = null; }
@@ -1964,8 +2123,8 @@
     rescueThemeBtn();
     loadTraining(batchPath).then(function(training) {
       var draw = function(enchsDoc) {
-      var nav = '<div class="page-navigation">' +
-        '<a href="javascript:void(0)" class="nav-link" title="返回主页" onclick="CXRouter.navigate(\'\')">返回主页</a>' +
+      if (generation !== viewGeneration) return;
+      var nav = '<div class="page-navigation">' + homeLink() +
         '<a href="javascript:void(0)" class="nav-link" title="目录" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '\')">目录</a>' +
         '<a href="javascript:void(0)" class="nav-link active" title="标语">标语</a>' +
         (training.motto_song_image ? '<a href="javascript:void(0)" class="nav-link" title="标语诗歌" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '/motto_song\')">标语诗歌</a>' : '') +
@@ -1980,7 +2139,10 @@
       var paragraphs = renderMottoParagraphs(mottos);
 
       var h1Text = training.subtitle || training.title;
-      var html = '<div class="container"><div class="header">' + headerKicker(training) + headerH1(h1Text) + '</div>' +
+      var mottoHeaderHtml = isClassicUi()
+        ? headerH1(h1Text, 'flag') + headerSubtitle(training)
+        : headerKicker(training) + headerH1(h1Text);
+      var html = '<div class="container"><div class="header">' + mottoHeaderHtml + '</div>' +
         '<div class="content"><div class="motto-page">' + nav +
         '<div class="motto-container">' + (paragraphs || '<div class="no-motto">本次训练暂无标语</div>') + '</div>' +
         '</div></div>' +
@@ -2017,6 +2179,7 @@
       }
       draw(null);
     }).catch(function(err){
+      if (generation !== viewGeneration) return;
       var isCapacitor = !!(win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform());
       var packHint = isCapacitor
         ? '<p style="font-size:13px;color:var(--text-secondary)">此训练可能需要下载历史资源包</p>' +
@@ -2027,6 +2190,7 @@
   }
 
   function renderMottoSong(batchPath) {
+    var generation = beginView();
     backTopDisable(); // 诗歌页不显示回到顶部按钮
     if (_scrollSaveTimer) { clearTimeout(_scrollSaveTimer); _scrollSaveTimer = null; }
     if (_scrollSaveHandler) { win.removeEventListener('scroll', _scrollSaveHandler); _scrollSaveHandler = null; }
@@ -2035,8 +2199,8 @@
     rescueThemeBtn();
     var root = win.CX_ROOT || './';
     loadTraining(batchPath).then(function(training) {
-      var nav = '<div class="page-navigation">' +
-        '<a href="javascript:void(0)" class="nav-link" title="返回主页" onclick="CXRouter.navigate(\'\')">返回主页</a>' +
+      if (generation !== viewGeneration) return;
+      var nav = '<div class="page-navigation">' + homeLink() +
         '<a href="javascript:void(0)" class="nav-link" title="目录" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '\')">目录</a>' +
         (training.mottos && training.mottos.length ? '<a href="javascript:void(0)" class="nav-link" title="标语" onclick="CXRouter.navigate(\'' + escAttr(batchPath) + '/motto\')">标语</a>' : '') +
         '<a href="javascript:void(0)" class="nav-link active" title="标语诗歌">标语诗歌</a>' +
@@ -2056,7 +2220,7 @@
         for (var i = 0; i < songImages.length; i++) {
           var iUrl = root + escAttr(batchPath) + '/' + escAttr(songImages[i]);
           imagesHtml += '<div class="song-image-wrapper">' +
-            '<img src="' + iUrl + '" alt="标语诗歌第' + (i + 1) + '页" class="song-image"' +
+            '<img src="' + iUrl + '" alt="标语诗歌第' + (i + 1) + '页" class="song-image" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="imageViewer"' +
             ' onclick="window.openImageViewer&&openImageViewer(this.src,[' + allUrls + '],' + i + ')">' +
             '</div>';
         }
@@ -2064,12 +2228,15 @@
       } else if (songImages.length === 1) {
         var imgUrl = root + escAttr(batchPath) + '/' + escAttr(songImages[0]);
         imagesHtml = '<div class="song-image-wrapper">' +
-          '<img src="' + imgUrl + '" alt="标语诗歌" class="song-image" onclick="window.openImageViewer&&openImageViewer(this.src)">' +
+          '<img src="' + imgUrl + '" alt="标语诗歌" class="song-image" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="imageViewer" onclick="window.openImageViewer&&openImageViewer(this.src)">' +
           '<p class="click-hint">' + cxIcon('expand') + ' 点击图片放大查看</p>' +
           '</div>';
       }
 
-      var html = '<div class="container"><div class="header">' + headerKicker(training) + headerH1(h1Text) + '</div>' +
+      var songHeaderHtml = isClassicUi()
+        ? headerH1(h1Text, 'music') + headerSubtitle(training)
+        : headerKicker(training) + headerH1(h1Text);
+      var html = '<div class="container"><div class="header">' + songHeaderHtml + '</div>' +
         '<div class="content"><div class="song-page">' + nav +
         '<div class="song-container">' + imagesHtml + '</div></div></div>' +
         buildFooter(training) +
@@ -2100,6 +2267,7 @@
         }
       } catch(e){}
     }).catch(function(err){
+      if (generation !== viewGeneration) return;
       var isCapacitor = !!(win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform());
       var packHint = isCapacitor
         ? '<p style="font-size:13px;color:var(--text-secondary)">此训练可能需要下载历史资源包</p>' +
@@ -2110,6 +2278,7 @@
   }
 
   function renderHome() {
+    beginView();
     backTopDisable(); // 离开正文页，隐藏回到顶部按钮
     if (_scrollSaveTimer) { clearTimeout(_scrollSaveTimer); _scrollSaveTimer = null; }
     if (_scrollSaveHandler) { win.removeEventListener('scroll', _scrollSaveHandler); _scrollSaveHandler = null; }
@@ -2161,27 +2330,39 @@
   // ── 章节视图分发 ────────────────────────────────────────────────────────
 
   function renderChapterView(batchPath, chNum, viewType) {
+    var generation = beginView();
+    var resume = takeResume([batchPath, chNum, viewType].join('/'));
     backTopEnable(); // 正文阅读页启用回到顶部按钮
     showApp();
     rescueThemeBtn();
     getApp().innerHTML = '<div class="home-status"><div class="home-status-icon">' + (window.CX_ICON ? window.CX_ICON('clock') : '') + '</div>加载中...</div>';
     loadTraining(batchPath)
       .then(function(training) {
+        if (generation !== viewGeneration) return;
         var chapter = null;
         var chapters = training.chapters || [];
         for (var i = 0; i < chapters.length; i++) {
           if (chapters[i].number === chNum) { chapter = chapters[i]; break; }
         }
         if (!chapter) {
+          if (resume) { win.CXRouter.navigateReplace(batchPath); return; }
           getApp().innerHTML = '<p class="no-content">未找到第' + chNum + '篇</p>';
           return;
+        }
+        if (resume) {
+          var available = readingView(chapter, viewType);
+          if (available !== viewType) {
+            win.CXRouter.navigateReplace([batchPath, chNum, available].join('/'));
+            return;
+          }
         }
         // 英中/纯英文模式：先加载 enchs（失败 resolve null 静默降级中文）再分发；
         // 中文模式 chEn=null，渲染函数走原路径，输出与纯中文逐字节一致
         var blOn = _needEnchs();
         var dispatch = function(chEn) {
+          if (generation !== viewGeneration) return;
           if (viewType === 'cv') renderCv(batchPath, chapter, training, chEn);
-          else if (viewType === 'cx') renderCx(batchPath, chapter, training, chEn);
+          else if (viewType === 'cx') renderCx(batchPath, chapter, training, chEn, resume);
           else if (viewType === 'h')  renderH(batchPath, chapter, training);
           else if (viewType === 'ts') renderTs(batchPath, chapter, training);
           else if (viewType === 'sg') renderSg(batchPath, chapter, training);
@@ -2190,11 +2371,12 @@
           else renderCv(batchPath, chapter, training, chEn);
         };
         if (!blOn || !win.CXBilingual || !win.CXBilingual.loadEnchs) { dispatch(null); return; }
-        win.CXBilingual.loadEnchs(batchPath).then(function(enchsDoc) {
+        return win.CXBilingual.loadEnchs(batchPath).then(function(enchsDoc) {
           dispatch(findEnchsChapter(enchsDoc, chNum));
         });
       })
       .catch(function(err) {
+        if (generation !== viewGeneration) return;
         var isCapacitor = !!(win.Capacitor && win.Capacitor.isNativePlatform && win.Capacitor.isNativePlatform());
         var packHint = isCapacitor
           ? '<p style="font-size:13px;color:var(--text-secondary)">此训练可能需要下载历史资源包</p>' +
@@ -2207,10 +2389,16 @@
 
   win.CXRenderer = {
     renderHome: renderHome,
+    // 自动进度也会设置 cx_bm_day，只有用户明确选中的书签才恢复滚动高度。
+    prepareBookmark: function(bookmark) {
+      pendingResume = {route: bookmark.path, day: bookmark.dayIndex, y: Number(bookmark.scrollY) || 0};
+    },
+    saveStylePosition: saveStylePosition,
     renderBatchIndex: renderBatchIndex,
     renderChapterView: renderChapterView,
     renderMotto: renderMotto,
     renderMottoSong: renderMottoSong,
+    preserveSyncedScroll: preserveSyncedScroll,
     extractRefs: extractRefs,
     outlineLevelClass: outlineLevelClass,
     // 供自动进度等模块复用统一的训练读取/缓存/离线兜底逻辑
@@ -2230,7 +2418,7 @@
   // ── 退出/后台时立即保存滚动位置（跳过防抖，防止 300ms 内退出导致位置丢失）──────
   function flushScrollSave() {
     if (_scrollSaveTimer) { clearTimeout(_scrollSaveTimer); _scrollSaveTimer = null; }
-    if (!_scrollPageKey) return;
+    if (!_scrollPageKey || _scrollPageKey === _syncedScrollKey) return;
     try {
       var _sy = String(win.scrollY || 0);
       localStorage.setItem(_scrollPageKey, _sy);
@@ -2248,26 +2436,6 @@
     var s = win.CXSearch;
     if (!s || s._spaPatch) return;
     s._spaPatch = true;
-    if (s.navigateTo) {
-      s.navigateTo = function(entry, query) {
-        try { sessionStorage.setItem('cx_search_target', JSON.stringify({
-          url:       entry.url,
-          pi:        entry.pi,
-          selector:  entry.selector,
-          query:     query,
-          day_index: (typeof entry.day_index === 'number') ? entry.day_index : null
-        })); } catch(e){}
-        // 关闭弹框 UI；用 discard() 移除 backStack 栈顶但不 history.back() 也不 _skip++，
-        // 再用 navigateReplace 将该历史条目原地替换为目标章节，保证 _skip=0，
-        // 弹框的 history.back() 可正常被 backStack 消费。
-        if (s._modal) s._modal.classList.remove('active');
-        if (s._inBackStack) {
-          if (win.CX && win.CX.backStack && win.CX.backStack.discard) win.CX.backStack.discard();
-          s._inBackStack = false;
-        }
-        if (win.CXRouter) win.CXRouter.navigateReplace(entry.url);
-      };
-    }
     if (s._currentContext) {
       s._currentContext = function() {
         var path = win.CXRouter ? win.CXRouter.currentPath() : '';

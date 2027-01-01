@@ -1437,6 +1437,8 @@ def _build_trainings_list(config, batch_results):
             try:
                 with open(batch_meta_path, 'r', encoding='utf-8') as f:
                     batch_meta = json.load(f)
+                # 首页和目录使用同一个总题，不必为列表逐个下载正文。
+                trainings[-1]['subtitle'] = batch_meta.get('subtitle', '')
                 if not batch_meta.get('is_collection') is False:
                     batch_meta['is_collection'] = False
                     with open(batch_meta_path, 'w', encoding='utf-8') as f:
@@ -1604,7 +1606,7 @@ def generate_main_index(config, batch_results):
     os.makedirs(js_dir, exist_ok=True)
     shared_js_files = [
         'app-update.js', 'nav-stack.js', 'dev-console.js', 'sponsor-schedule.js', 'sponsor-core.js', 'usage-stats-core.js', 'theme-toggle.js',
-        'icons.js',
+        'icons.js', 'sync-adapter.js',
         'bible-dict.js', 'speech.js', 'highlight.js', 'outline.js',
         'scripture-popup.js', 'toc-redirect.js', 'font-control.js',
         'search.js', 'image-utils.js', 'bookmark.js', 'auto-progress.js',
@@ -1626,14 +1628,14 @@ def generate_main_index(config, batch_results):
             shutil.copy2(src, os.path.join(js_dir, js_file))
     print(f"✓ 共享 JS 文件已复制到 js/")
 
-    # ── 热更共享 JS → output/js/shared/（不参与混淆）────────────────────
+    # ── 共享资源（含热更和同步）→ output/js/shared/（不参与混淆）─────────
     shared_update_src = os.path.join('src', 'static', 'js', 'shared')
     if os.path.isdir(shared_update_src):
         shared_update_dst = os.path.join(js_dir, 'shared')
         if os.path.isdir(shared_update_dst):
             shutil.rmtree(shared_update_dst)
         shutil.copytree(shared_update_src, shared_update_dst)
-        print(f"✓ 热更共享 JS 已复制到 js/shared/")
+        print(f"✓ 共享资源已复制到 js/shared/")
 
     # ── remote-config.js ──────────────────────────────────────────────────
     remote_servers = config.get('remote_servers', {})
@@ -1900,6 +1902,8 @@ def inject_hot_config(output_dir, app, app_version, auto_check_default=False):
 
 def main():
     """主函数"""
+    from scripts.check_tts import check_tts, check_tts_bundle
+    check_tts()
     import sys as _sys
     if hasattr(_sys.stdout, 'reconfigure'):
         try:
@@ -2217,6 +2221,7 @@ def main():
         if removed:
             print(f"✓ 已清理旧热更产物: {', '.join(removed)}")
         _hot = build_hot_release(_cx_root, 'cx', _out)
+        check_tts_bundle(_out)
         print(f"✓ 热更清单已生成: {_hot['version']} files={_hot['fileCount']} "
               f"total={_hot['totalSize'] / 1048576:.2f}MB")
     except Exception as e:

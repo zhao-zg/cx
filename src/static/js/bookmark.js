@@ -28,8 +28,6 @@
 
     // ─── 存储层 ─────────────────────────────────────────────────────────────
     var _store = null;
-    // 迟到数据广播监听句柄（showList 挂到 win 上，关闭/刷新完成后清理，避免泄漏）
-    var _lateHandler = null;
 
     function _initStore() {
         if (_store) return;
@@ -161,9 +159,9 @@
 
         var el = document.createElement('div');
         el.className = 'cx-bm-toast';
-        var html = '<span class="cx-bm-toast-text">' + (window.CX_ICON ? window.CX_ICON('check') : '') + text + '</span>';
+        var html = '<span class="cx-bm-toast-text" role="status">' + (window.CX_ICON ? window.CX_ICON('check') : '') + text + '</span>';
         if (undoFn) {
-            html += '<span class="cx-bm-toast-undo">撤销</span>';
+            html += '<button type="button" class="cx-bm-toast-undo">撤销</button>';
         }
         el.innerHTML = html;
         document.body.appendChild(el);
@@ -172,6 +170,7 @@
         if (undoFn) {
             var undoBtn = el.querySelector('.cx-bm-toast-undo');
             undoBtn.addEventListener('click', function () {
+                undoBtn.disabled = true;
                 _hideToast();
                 undoFn();
             });
@@ -197,7 +196,26 @@
         if (_toastTimer) { clearTimeout(_toastTimer); _toastTimer = null; }
     }
 
-    // ─── 列表弹框样式（已迁移到 style.css，此处无需注入）───────────────────
+    // 仅撤销这次写入。重新读取列表，避免还原整份快照时覆盖其他书签的新改动。
+    function _undoAdd(saved, previous, previousIndex, evicted) {
+        return _load({ forWrite: true }).then(function (arr) {
+            if (arr.__timeout) return;
+            var index = arr.findIndex(function (item) { return item.id === saved.id; });
+            var current = arr[index];
+            // 这条记录可能已被删除、重命名或在另一窗口更新。
+            if (!current || current.timestamp !== saved.timestamp || current.title !== saved.title ||
+                current.scrollY !== saved.scrollY || current.path !== saved.path || current.dayIndex !== saved.dayIndex) return;
+            arr.splice(index, 1);
+            if (previous) {
+                arr.splice(previousIndex, 0, previous);
+            } else if (evicted && arr.length < MAX_BOOKMARKS && !arr.some(function (item) {
+                return item.id === evicted.id || (item.path === evicted.path && item.dayIndex === evicted.dayIndex);
+            })) {
+                arr.push(evicted);
+            }
+            return _save(arr);
+        });
+    }
 
     // ─── 核心方法 ──────────────────────────────────────────────────────────
     var CXBookmark = {
@@ -233,15 +251,15 @@
                 }
 
                 var bookmark;
-                var isUpdate = false;
+                var previous = null;
                 if (existIdx >= 0) {
-                    // 更新已有
-                    bookmark = arr[existIdx];
+                    // 保留更新前的完整记录，撤销时连同原始时间和顺序一起恢复。
+                    previous = arr[existIdx];
+                    bookmark = Object.assign({}, previous);
                     bookmark.scrollY = scrollY;
                     bookmark.timestamp = Date.now();
                     if (dayIndex >= 0) bookmark.dayIndex = dayIndex;
                     if (title) bookmark.title = title;
-                    isUpdate = true;
                     // 移到前面（最新）
                     arr.splice(existIdx, 1);
                     arr.unshift(bookmark);
@@ -261,15 +279,14 @@
                 }
 
                 // 限制最大数量
+                var evicted = arr[MAX_BOOKMARKS];
                 if (arr.length > MAX_BOOKMARKS) {
                     arr = arr.slice(0, MAX_BOOKMARKS);
                 }
 
                 return _save(arr).then(function () {
-                    var addedId = bookmark.id;
-                    _showToast(isUpdate ? '已更新书签' : '已添加书签', function () {
-                        // 撤销：删除刚添加的书签
-                        CXBookmark.remove(addedId);
+                    _showToast(previous ? '已更新书签' : '已添加书签', function () {
+                        return _undoAdd(bookmark, previous, existIdx, evicted);
                     });
                     return bookmark;
                 });
@@ -279,9 +296,9 @@
         /**
          * 添加当前页书签
          * @param {Object} titleInfo - {trainingTitle, chapterNum, viewLabel}
-         * @returns {Promise}
+         * @param {Object} [listDialog] - 从书签列表进入时复用同一弹框和返回记录
          */
-        addCurrent: function (titleInfo) {
+        addCurrent: function (titleInfo, listDialog) {
             titleInfo = titleInfo || {};
             var path = win.__cxCurrentPath || '';
             var scrollY = win.scrollY || 0;
@@ -328,7 +345,7 @@
                     viewType: viewType,
                     dayIndex: dayIndex
                 });
-            }, { dialogId: 'cx-bm-title-add', confirmLabel: '添加', isAdd: true });
+            }, { dialogId: 'cx-bm-title-add', confirmLabel: '添加', isAdd: true, listDialog: listDialog });
         },
 
         /**
@@ -379,7 +396,8 @@
                     if (arr[i].id === id) { target = arr[i]; break; }
                 }
                 if (!target) return null;
-                target.title = (typeof title === 'string') ? title : (target.title || '');
+                if (typeof title !== 'string' || !title.trim()) return target;
+                target.title = title.trim();
                 // 不更新 timestamp，保持该书签在列表中的位置稳定
                 return _save(arr).then(function () { return target; });
             });
@@ -415,29 +433,25 @@
                 var curParts = curPath.split('/').filter(Boolean);
                 var isContentPage = curParts.length >= 3;
 
-                var bodyHtml = _buildListBodyHtml(arr);
-
                 // 底部操作栏：添加当前页 + 关闭 (+ 清空全部)
                 var addBtnHtml = isContentPage
                     ? '<button class="cx-dialog-confirm" data-action="add" style="color:var(--brand);font-weight:600">添加当前页</button>'
                     : '';
-                var clearBtnHtml = arr.length
-                    ? '<button class="cx-dialog-confirm" data-action="clear" style="color:var(--danger-text)">清空全部</button>'
-                    : '';
                 var footerHtml = '<div class="cx-dialog-actions">' +
-                    '<button class="cx-dialog-cancel" data-action="close"' + (!addBtnHtml && !clearBtnHtml ? ' style="flex:1;border-right:none"' : '') + '>关闭</button>' +
-                    addBtnHtml + clearBtnHtml +
+                    '<button class="cx-dialog-cancel" data-action="close">关闭</button>' + addBtnHtml +
+                    '<button class="cx-dialog-confirm" data-action="clear" style="color:var(--danger-text)">清空全部</button>' +
                     '</div>';
 
                 var dialogHtml = '<div class="cx-dialog" style="width:min(360px,calc(100vw - 40px))">' +
                     '<div class="cx-dialog-title">' + (window.CX_ICON ? window.CX_ICON('bookmark') : '') + ' 我的书签</div>' +
-                    '<div class="cx-bm-list-body">' + bodyHtml + '</div>' +
+                    '<div class="cx-bm-list-body"></div>' +
                     footerHtml +
                     '</div>';
 
                 var dlg = win.CX.openDialog({
                     id: 'cx-bookmark-list',
-                    html: dialogHtml
+                    html: dialogHtml,
+                    onClose: stopListening
                 });
 
                 if (!dlg) {
@@ -445,18 +459,16 @@
                     return;
                 }
 
-                var dialogEl = document.getElementById('cx-bookmark-list');
-                if (!dialogEl) return;
+                var dialogEl = dlg.mask.querySelector('.cx-dialog');
+                _renderListBody(dialogEl, arr);
+                var fallbackBtn = dialogEl.querySelector('[data-action="add"]') || dialogEl.querySelector('[data-action="close"]');
+                (dialogEl.querySelector('.cx-bm-item-main') || fallbackBtn).focus({ preventScroll: true });
 
                 // 监听迟到数据广播：若 storePromise 在超时后才 resolve 出真实书签，自动重渲染列表。
-                // 监听挂在 win 上（弹框关闭会销毁节点），并用 MutationObserver 在节点移除时清理，避免泄漏。
+                function stopListening() {
+                    win.removeEventListener('cx-bookmarks-late', _onLateBookmarks);
+                }
                 function _onLateBookmarks(ev) {
-                    var dlgEl2 = document.getElementById('cx-bookmark-list');
-                    if (!dlgEl2) {
-                        // 弹框已销毁，清理监听，避免泄漏
-                        win.removeEventListener('cx-bookmarks-late', _onLateBookmarks);
-                        return;
-                    }
                     var realArr = (ev && ev.detail) || [];
                     if (!realArr.length) return;
                     // 同步更新闭包中的 arr（供点击事件查表），并按时间倒序重渲染
@@ -465,15 +477,12 @@
                 }
                 win.addEventListener('cx-bookmarks-late', _onLateBookmarks);
 
-                if (win.MutationObserver) {
-                    var _lateObserver = new win.MutationObserver(function () {
-                        if (!document.getElementById('cx-bookmark-list')) {
-                            win.removeEventListener('cx-bookmarks-late', _onLateBookmarks);
-                            _lateObserver.disconnect();
-                        }
-                    });
-                    _lateObserver.observe(document.body, { childList: true, subtree: true });
-                }
+                dialogEl.addEventListener('keydown', function (e) {
+                    if (!e.target.classList.contains('cx-bm-item-main') || (e.key !== 'Enter' && e.key !== ' ')) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!e.repeat) e.target.click();
+                });
 
                 // 事件委托
                 dialogEl.addEventListener('click', function (e) {
@@ -487,7 +496,6 @@
 
                     // 添加当前页书签
                     if (t.getAttribute('data-action') === 'add') {
-                        var viewLabels = {cv:'纲目', cx:'晨读', h:'听抄', ts:'详情', sg:'诗歌', zs:'职事摘录', burden:'负担', motto:'标语', motto_song:'诗歌'};
                         var p = curParts;
                         // 从缓存的训练数据中获取标题
                         var trainTitle = '';
@@ -499,12 +507,12 @@
                                 }
                             }
                         }
-                        dlg.close();
+                        stopListening();
                         CXBookmark.addCurrent({
                             trainingTitle: trainTitle,
                             chapterNum: parseInt(p[1], 10) || p[1],
-                            viewLabel: viewLabels[p[2]] || p[2]
-                        });
+                            viewLabel: _getViewLabel(p[2])
+                        }, dlg);
                         return;
                     }
 
@@ -512,19 +520,9 @@
                     if (t.getAttribute('data-action') === 'clear') {
                         if (!confirm('确定清空全部书签？')) return;
                         _save([]).then(function () {
-                            var body = dialogEl.querySelector('.cx-bm-list-body');
-                            if (body) {
-                                body.innerHTML = '<div class="cx-bm-empty">' +
-                                    '<div class="cx-bm-empty-icon">' + (window.CX_ICON ? window.CX_ICON('bookmark') : '') + '</div>' +
-                                    '<div class="cx-bm-empty-text">暂无书签</div>' +
-                                    '<div class="cx-bm-empty-hint">在阅读页点击下方"添加当前页"按钮</div>' +
-                                    '</div>';
-                            }
-                            // 隐藏清空按钮
-                            var clearBtn = dialogEl.querySelector('[data-action="clear"]');
-                            if (clearBtn) clearBtn.style.display = 'none';
-                            var cancelBtn = dialogEl.querySelector('[data-action="close"]');
-                            if (cancelBtn) cancelBtn.style.borderRight = 'none';
+                            arr = [];
+                            _renderListBody(dialogEl, arr);
+                            fallbackBtn.focus({ preventScroll: true });
                         });
                         return;
                     }
@@ -539,11 +537,12 @@
                             if (arr[k].id === tid) { tBm = arr[k]; break; }
                         }
                         if (tBm) openTitleEditor(tBm, function (newTitle) {
-                            tBm.title = newTitle || tBm.title;
-                            var titleEl = titleItemEl.querySelector('.cx-bm-item-title');
-                            if (titleEl) titleEl.innerHTML = _escHtml(tBm.title);   // 局部刷新标题，防 XSS
+                            tBm.title = newTitle;
+                            titleItemEl.querySelector('.cx-bm-item-title').textContent = newTitle;
+                            titleBtn.setAttribute('aria-label', '重命名书签：' + newTitle);
+                            titleItemEl.querySelector('.cx-bm-item-del').setAttribute('aria-label', '删除书签：' + newTitle);
                             _showToast('已保存标题');
-                        });
+                        }, { onClose: function () { titleBtn.focus({ preventScroll: true }); } });
                         return;
                     }
 
@@ -553,26 +552,16 @@
                     if (delBtn) {
                         var itemDiv = delBtn.closest('.cx-bm-item');
                         var bmId = itemDiv.getAttribute('data-id');
+                        arr = arr.filter(function (item) { return item.id !== bmId; });
+                        var nextItem = itemDiv.nextElementSibling || itemDiv.previousElementSibling;
+                        (nextItem ? nextItem.querySelector('.cx-bm-item-main') : fallbackBtn).focus();
+                        itemDiv.inert = true;
                         itemDiv.style.opacity = '0';
                         itemDiv.style.transform = 'translateX(30px)';
                         itemDiv.style.transition = 'opacity .2s,transform .2s';
                         setTimeout(function () {
                             if (itemDiv.parentNode) itemDiv.parentNode.removeChild(itemDiv);
-                            var remaining = dialogEl.querySelectorAll('.cx-bm-item');
-                            if (!remaining.length) {
-                                var body = dialogEl.querySelector('.cx-bm-list-body');
-                                if (body) {
-                                    body.innerHTML = '<div class="cx-bm-empty">' +
-                                        '<div class="cx-bm-empty-icon">' + (window.CX_ICON ? window.CX_ICON('bookmark') : '') + '</div>' +
-                                        '<div class="cx-bm-empty-text">暂无书签</div>' +
-                                        '<div class="cx-bm-empty-hint">在阅读页点击下方"添加当前页"按钮</div>' +
-                                        '</div>';
-                                }
-                                var clearBtn2 = dialogEl.querySelector('[data-action="clear"]');
-                                if (clearBtn2) clearBtn2.style.display = 'none';
-                                var cancelBtn2 = dialogEl.querySelector('[data-action="close"]');
-                                if (cancelBtn2) cancelBtn2.style.borderRight = 'none';
-                            }
+                            if (!arr.length) _renderListBody(dialogEl, arr);
                         }, 200);
                         CXBookmark.remove(bmId);
                         return;
@@ -590,6 +579,7 @@
                             if (arr[k].id === targetId) { target = arr[k]; break; }
                         }
                         // 移除弹框 DOM + discard backStack（不调 history.back，避免与路由跳转竞态）
+                        stopListening();
                         var mask = document.getElementById('cx-bookmark-list');
                         if (mask && mask.parentNode) mask.parentNode.removeChild(mask);
                         if (win.CX && win.CX.backStack && win.CX.backStack.discard) win.CX.backStack.discard();
@@ -600,6 +590,7 @@
                             // 晨读书签：写入保存时的天索引，让 renderer 跳过"当前星期"定位
                             if (target.viewType === 'cx' && typeof target.dayIndex === 'number' && target.dayIndex >= 0) {
                                 try { localStorage.setItem('cx_bm_day:' + target.path, String(target.dayIndex)); } catch(e) {}
+                                if (win.CXRenderer && win.CXRenderer.prepareBookmark) win.CXRenderer.prepareBookmark(target);
                             }
                             // 用 navigateReplace 替换当前历史条目（与搜索跳转同模式）
                             if (win.CXRouter && win.CXRouter.navigateReplace) {
@@ -634,27 +625,30 @@
     }
 
     // 构建书签列表主体 HTML；空数组返回"暂无书签"占位，供 showList 与迟到重渲染复用，避免重复代码
-    function _buildListBodyHtml(arr) {
+    function _buildListBodyHtml(arr, isContentPage) {
         if (!arr || !arr.length) {
+            var hint = isContentPage ? '点「添加当前页」，保存现在的阅读位置。'
+                : '在阅读页打开「设置」→「我的书签」<br>点「添加当前页」即可保存位置。';
             return '<div class="cx-bm-empty">' +
                 '<div class="cx-bm-empty-icon">' + (window.CX_ICON ? window.CX_ICON('bookmark') : '') + '</div>' +
                 '<div class="cx-bm-empty-text">暂无书签</div>' +
-                '<div class="cx-bm-empty-hint">在阅读页点击下方"添加当前页"按钮</div>' +
+                '<div class="cx-bm-empty-hint">' + hint + '</div>' +
                 '</div>';
         }
         var html = '';
         for (var i = 0; i < arr.length; i++) {
             var bm = arr[i];
             var displayTitle = bm.title || bm.path || '未命名';
+            var attrTitle = _escAttr(displayTitle);
             var meta = _relativeTime(bm.timestamp);
-            html += '<div class="cx-bm-item" data-id="' + bm.id + '">' +
-                '<div class="cx-bm-item-main">' +
+            html += '<div class="cx-bm-item" data-id="' + _escAttr(bm.id) + '">' +
+                '<div class="cx-bm-item-main" role="button" tabindex="0">' +
                     '<div class="cx-bm-item-title">' + _escHtml(displayTitle) + '</div>' +
                     '<div class="cx-bm-item-meta">' + _escHtml(meta) + '</div>' +
                 '</div>' +
                 '<div class="cx-bm-item-actions">' +
-                    '<button class="cx-bm-item-title-btn" aria-label="编辑标题" data-action="edit-title">' + (window.CX_ICON ? window.CX_ICON('pencil') : '') + '</button>' +
-                    '<button class="cx-bm-item-del" aria-label="删除">' + (window.CX_ICON ? window.CX_ICON('x') : '') + '</button>' +
+                    '<button class="cx-bm-item-title-btn" title="重命名书签" aria-label="重命名书签：' + attrTitle + '" data-action="edit-title">' + (window.CX_ICON ? window.CX_ICON('pencil') : '') + '</button>' +
+                    '<button class="cx-bm-item-del" title="删除书签" aria-label="删除书签：' + attrTitle + '">' + (window.CX_ICON ? window.CX_ICON('x') : '') + '</button>' +
                 '</div>' +
                 '</div>';
         }
@@ -666,9 +660,11 @@
         if (!dlgEl) return;
         var body = dlgEl.querySelector('.cx-bm-list-body');
         if (!body) return;
-        body.innerHTML = _buildListBodyHtml(arr);
+        var hasAdd = !!dlgEl.querySelector('[data-action="add"]');
+        body.innerHTML = _buildListBodyHtml(arr, hasAdd);
         var clearBtn = dlgEl.querySelector('[data-action="clear"]');
         if (clearBtn) clearBtn.style.display = arr.length ? '' : 'none';
+        dlgEl.querySelector('[data-action="close"]').style.borderRight = hasAdd || arr.length ? '' : 'none';
     }
 
     // 打开标题编辑弹框；onSaved(title) 在保存成功后回调
@@ -677,11 +673,12 @@
         var initial = (bookmark && bookmark.title) ? bookmark.title : '';
         var dialogId = extraOpts.dialogId || 'cx-bm-title-edit';
         var confirmLabel = extraOpts.confirmLabel || '保存';
+        var editorTitle = extraOpts.isAdd ? '添加书签' : '重命名书签';
         var html =
             '<div class="cx-dialog" style="width:min(340px,calc(100vw - 40px))">' +
-                '<div class="cx-dialog-title">' + (window.CX_ICON ? window.CX_ICON('pencil') : '') + ' 编辑标题</div>' +
+                '<div class="cx-dialog-title">' + (window.CX_ICON ? window.CX_ICON('pencil') : '') + ' ' + editorTitle + '</div>' +
                 '<div class="cx-bm-title-edit-body">' +
-                    '<input class="cx-bm-title-input" type="text" maxlength="50" ' +
+                    '<input class="cx-bm-title-input" type="text" maxlength="50" aria-label="书签标题" ' +
                         'value="' + _escAttr(initial) + '" placeholder="输入标题…">' +
                 '</div>' +
                 '<div class="cx-dialog-actions">' +
@@ -690,25 +687,41 @@
                         'style="color:var(--brand)">' + confirmLabel + '</button>' +
                 '</div>' +
             '</div>';
-        var dlg = win.CX.openDialog({ id: dialogId, html: html });
-        if (!dlg) return;
-        var dlgEl = document.getElementById(dialogId);
-        if (!dlgEl) return;
+        var dlg = extraOpts.listDialog;
+        if (dlg) {
+            // 列表 → 添加是同一层操作。先 close() 再开框会让异步 history.back() 误退到目录页。
+            dlg.mask.id = dialogId;
+            dlg.mask.innerHTML = html;
+            dlg.mask.setAttribute('aria-label', editorTitle);
+            dlg.mask.focus({ preventScroll: true });
+        } else {
+            dlg = win.CX.openDialog({ id: dialogId, html: html, onClose: extraOpts.onClose });
+            if (!dlg) return;
+        }
+        var dlgEl = dlg.mask.querySelector('.cx-dialog');
         var input = dlgEl.querySelector('.cx-bm-title-input');
-        if (input) setTimeout(function () { input.focus(); input.select(); }, 50);
+        if (input) {
+            setTimeout(function () { if (input.isConnected) { input.focus(); input.select(); } }, 50);
+            input.addEventListener('keydown', function (e) {
+                if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+                e.preventDefault();
+                e.stopPropagation();
+                dlgEl.querySelector('[data-action="save"]').click();
+            });
+        }
         dlgEl.addEventListener('click', function (e) {
             var t = e.target;
             if (t.getAttribute('data-action') === 'cancel') { dlg.close(); return; }
             if (t.getAttribute('data-action') === 'save') {
-                var val = input ? input.value : '';
+                var val = input ? input.value.trim() : '';
                 dlg.close();
                 if (extraOpts.isAdd) {
                     // 添加模式：无 id，直接回调让调用方执行 add
-                    if (typeof onSaved === 'function') onSaved(val);
-                } else {
+                    if (typeof onSaved === 'function') onSaved(val || initial);
+                } else if (val && val !== initial) {
                     // 编辑模式：先持久化标题，再刷新列表项与提示
-                    CXBookmark.setTitle(bookmark.id, val).then(function () {
-                        if (typeof onSaved === 'function') onSaved(val);
+                    CXBookmark.setTitle(bookmark.id, val).then(function (saved) {
+                        if (saved && typeof onSaved === 'function') onSaved(saved.title);
                     });
                 }
             }

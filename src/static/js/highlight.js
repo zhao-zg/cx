@@ -591,15 +591,14 @@
                         mark.style.backgroundColor = 'transparent';
                     }
 
-                    // 下划线：直线用 border-bottom，波浪线用 text-decoration
-                    // 二者属于不同 CSS 属性，可完全叠加，无兼容性问题
+                    // 用户主动添加的下划线优先；不让两道线叠在一起。
                     if (highlight.underline) {
                         mark.style.borderBottom    = '2px solid #e53935';
                         mark.style.paddingBottom   = '1px';
                     }
-                    if (highlight.note) {
-                        mark.style.textDecoration      = 'underline wavy #eb6c05 1px';
-                        mark.style.textUnderlineOffset = '2px';
+                    if (highlight.note && !highlight.underline && !highlight.color) {
+                        mark.style.textDecoration = 'underline dashed var(--brand) 1px';
+                        mark.style.textUnderlineOffset = '4px';
                     }
 
                     mark.dataset.highlightId = highlight.id;
@@ -630,11 +629,20 @@
             // 兜底：该 mark 后面紧跟着已有的笔记图标则跳过（不同 ID 但同位置的情况）
             var next = markEl.nextSibling;
             if (next && next.classList && next.classList.contains('cx-note-icon')) return;
-            var icon = document.createElement('span');
+            this._appendNoteButton(markEl, highlightId);
+        },
+
+        // 不插入文本或占位字符，保持复制、查找和朗读使用的偏移与原文一致。
+        _appendNoteButton: function (markEl, highlightId) {
+            var icon = document.createElement('button');
+            icon.type = 'button';
             icon.className = 'cx-note-icon';
-            icon.innerHTML = window.CX_ICON ? window.CX_ICON('sticky-note') : '';
+            icon.innerHTML = window.CX_ICON ? window.CX_ICON('quill') : '';
             icon.title = '查看笔记';
+            icon.setAttribute('aria-label', icon.title);
+            icon.setAttribute('aria-controls', 'hl-annotation-menu');
             icon.dataset.highlightId = highlightId;
+            markEl.classList.add('cx-note-end');
             markEl.parentNode.insertBefore(icon, markEl.nextSibling);
         },
 
@@ -734,14 +742,9 @@
                         if (dst.outline.querySelector('mark.cx-highlight[data-highlight-id="' + hlId + '"]')) continue;
                         var lastMark = self._replicateMarksToDay(ranges, dst.outline, srcMarks[0].style.cssText, hlId);
 
-                        // 4c. 笔记图标副本（内联创建，绕过 _insertNoteIcon 的文档级守卫）
+                        // 4c. 每个副本也提供笔记入口，绕过 _insertNoteIcon 的文档级守卫。
                         if (lastMark && srcDay.outline.querySelector('.cx-note-icon[data-highlight-id="' + hlId + '"]')) {
-                            var icon = document.createElement('span');
-                            icon.className = 'cx-note-icon';
-                            icon.innerHTML = window.CX_ICON ? window.CX_ICON('sticky-note') : '';
-                            icon.title = '查看笔记';
-                            icon.dataset.highlightId = hlId;
-                            lastMark.parentNode.insertBefore(icon, lastMark.nextSibling);
+                            self._appendNoteButton(lastMark, hlId);
                         }
                     }
                 }
@@ -780,6 +783,7 @@
                         var mark = document.createElement('mark');
                         mark.className = 'cx-highlight';
                         mark.style.cssText = cssText;
+                        if (mark.style.backgroundColor && mark.style.backgroundColor !== 'transparent') mark.classList.add('cx-hl-bg');
                         mark.dataset.highlightId = hlId;
                         range.surroundContents(mark);
                         lastMark = mark;
@@ -982,20 +986,22 @@
         createMenus: function () {
             this._createSelectionMenu();
             this._createAnnotationMenu();
-            this._createNoteModal();
+        },
+
+        _colorDots: function (extraClass) {
+            var colors = this.config.colors;
+            var labels = {yellow:'黄色', green:'绿色', blue:'蓝色', pink:'粉色'};
+            return Object.keys(colors).map(function(name) {
+                return '<button class="hl-color-dot ' + extraClass + '" data-color="' + name +
+                    '" style="background:' + colors[name] + '" title="' + labels[name] + '高亮"></button>';
+            }).join('');
         },
 
         // 颜色子面板 HTML（A/B 菜单内共享结构）
         _colorPanelHTML: function () {
-            var self = this;
-            var dots = Object.keys(self.config.colors).map(function (name) {
-                return '<button class="hl-color-dot" data-color="' + name +
-                       '" style="background:' + self.config.colors[name] +
-                       '" title="' + name + '"></button>';
-            }).join('');
             return '<div class="hl-color-panel">' +
-                       dots +
-                       '<button class="hl-underline-btn" title="下划线">U</button>' +
+                       this._colorDots('') +
+                       '<button class="hl-underline-btn" aria-label="下划线" title="下划线">U</button>' +
                    '</div>';
         },
 
@@ -1007,17 +1013,10 @@
             menu.id        = 'hl-selection-menu';
             menu.className = 'hl-menu';
 
-            // 颜色圆钮直接内联，点击即应用（无需二次确认）
-            var colorDotsHTML = Object.keys(self.config.colors).map(function (name) {
-                return '<button class="hl-color-dot hl-sel-dot" data-color="' + name +
-                       '" style="background:' + self.config.colors[name] +
-                       '" title="' + name + '"></button>';
-            }).join('');
-
             menu.innerHTML =
                 '<div class="hl-menu-row hl-sel-row">' +
-                    colorDotsHTML +
-                    '<button class="hl-underline-btn" id="hl-sel-ul" title="下划线">U</button>' +
+                    this._colorDots('hl-sel-dot') +
+                    '<button class="hl-underline-btn" id="hl-sel-ul" aria-label="下划线" title="下划线">U</button>' +
                     '<span class="hl-sel-sep"></span>' +
                     '<button class="hl-menu-btn hl-sel-note-btn" id="hl-sel-note">添加笔记</button>' +
                 '</div>';
@@ -1043,7 +1042,7 @@
                 self.hideAllMenus();
             });
 
-            // "添加笔记" → 无背景高亮，使用波浪线下划线标记，打开笔记编辑器
+            // 单独添加笔记不设置背景色。
             document.getElementById('hl-sel-note').addEventListener('click', function (e) {
                 e.stopPropagation();
                 var newId = self.addHighlight('note', false);
@@ -1059,24 +1058,26 @@
             var menu = document.createElement('div');
             menu.id        = 'hl-annotation-menu';
             menu.className = 'hl-menu hl-ann-menu';
+            menu.setAttribute('role', 'group');
+            menu.setAttribute('aria-label', '笔记和标记');
             menu.innerHTML =
                 '<div class="hl-ann-note-bubble" id="hl-ann-note-preview">' +
                     '<div class="hl-ann-note-body" id="hl-ann-note-text"></div>' +
-                    '<button class="hl-ann-note-expand" id="hl-ann-expand">展开 ▾</button>' +
+                    '<button class="hl-ann-note-expand" id="hl-ann-expand">查看完整笔记</button>' +
                 '</div>' +
                 '<div class="hl-ann-toolbar" id="hl-ann-toolbar">' +
                     '<button class="hl-ann-tool" id="hl-ann-edit-note" data-action="edit-note">' +
                         '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('pencil') : '') + '</span><span class="hl-ann-tool-label" id="hl-ann-edit-note-label">笔记</span>' +
                     '</button>' +
                     '<button class="hl-ann-tool hl-ann-tool-danger" id="hl-ann-del-note" data-action="del-note">' +
-                        '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('trash') : '') + '</span><span class="hl-ann-tool-label">删除</span>' +
+                        '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('trash') : '') + '</span><span class="hl-ann-tool-label">删除笔记</span>' +
                     '</button>' +
                     '<span class="hl-ann-tool-sep"></span>' +
                     '<button class="hl-ann-tool" id="hl-ann-modify-mark" data-action="modify-mark">' +
                         '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('palette') : '') + '</span><span class="hl-ann-tool-label" id="hl-ann-mark-label">标记</span>' +
                     '</button>' +
                     '<button class="hl-ann-tool hl-ann-tool-danger" id="hl-ann-del-mark" data-action="del-mark">' +
-                        '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('x') : '') + '</span><span class="hl-ann-tool-label">删除</span>' +
+                        '<span class="hl-ann-tool-icon">' + (window.CX_ICON ? window.CX_ICON('x') : '') + '</span><span class="hl-ann-tool-label">清除标记</span>' +
                     '</button>' +
                 '</div>' +
                 self._colorPanelHTML();
@@ -1092,10 +1093,12 @@
                 var panel = menu.querySelector('.hl-color-panel');
                 var isOpen = panel.classList.contains('open');
                 panel.classList.toggle('open', !isOpen);
+                this.setAttribute('aria-expanded', String(!isOpen));
                 if (!isOpen) {
                     var h = self.highlights.find(function (x) { return x.id === self._pendingHighlightId; });
                     if (h) self._syncColorPanel(panel, h.color, h.underline);
                 }
+                self._placeMenu(menu);
             });
 
             // "删除标记"
@@ -1121,6 +1124,7 @@
                             '<div class="cx-note-expanded-header">' +
                                 '<span class="cx-note-expanded-title">笔记</span>' +
                                 '<button class="cx-note-expanded-edit" id="cx-note-exp-edit">编辑</button>' +
+                                '<button class="cx-note-expanded-edit" id="cx-note-exp-close">关闭</button>' +
                             '</div>' +
                             '<div class="cx-note-expanded-body"></div>' +
                         '</div>'
@@ -1128,10 +1132,10 @@
                 if (!dlg) return;
                 var body = dlg.mask.querySelector('.cx-note-expanded-body');
                 body.textContent = h.note;
+                dlg.mask.querySelector('#cx-note-exp-close').addEventListener('click', dlg.close);
                 dlg.mask.querySelector('#cx-note-exp-edit').addEventListener('click', function (ev) {
                     ev.stopPropagation();
-                    dlg.close();
-                    self.showNoteEditor(id);
+                    self.showNoteEditor(id, function(current) { body.textContent = current.note; });
                 });
             });
 
@@ -1148,57 +1152,64 @@
                 e.stopPropagation();
                 var id = self._pendingHighlightId;
                 self.hideAllMenus();
-                if (id) self.removeNote(id);
+                if (!id) return;
+                var dlg = window.CX.openDialog({
+                    id: 'hl-note-delete',
+                    html: '<div class="cx-dialog"><div class="cx-dialog-title">删除这条笔记？</div>' +
+                        '<div class="cx-dialog-desc">只删除笔记内容，保留已有的高亮和下划线。</div>' +
+                        '<div class="cx-dialog-actions"><button class="cx-dialog-cancel" data-action="cancel">取消</button>' +
+                        '<button class="cx-dialog-confirm" data-action="confirm">删除笔记</button></div></div>'
+                });
+                if (!dlg) return;
+                dlg.mask.querySelector('[data-action="cancel"]').addEventListener('click', dlg.close);
+                dlg.mask.querySelector('[data-action="confirm"]').addEventListener('click', function() {
+                    self.removeNote(id);
+                    dlg.close();
+                });
             });
 
             self._bindColorPanel(menu.querySelector('.hl-color-panel'), 'existing');
         },
 
         // C. 笔记编辑模态框
-        _createNoteModal: function () {
-            // 防止 SPA 多次 init() 重复创建
-            if (document.getElementById('hl-note-modal')) return;
+        showNoteEditor: function (id, onClose) {
             var self = this;
-            var modal = document.createElement('div');
-            modal.id        = 'hl-note-modal';
-            modal.className = 'hl-modal-mask';
-            modal.innerHTML =
-                '<div class="hl-modal-card">' +
-                    '<div class="hl-modal-title">笔记</div>' +
+            var h = self.highlights.find(function (x) { return x.id === id; });
+            if (!h) return;
+            var dlg = window.CX.openDialog({
+                id: 'hl-note-modal',
+                html: '<div class="hl-modal-card">' +
+                    '<label for="hl-note-textarea" class="hl-modal-title">' + (h.note ? '编辑笔记' : '添加笔记') + '</label>' +
+                    '<div class="hl-note-quote"></div>' +
                     '<textarea class="hl-note-textarea" id="hl-note-textarea" placeholder="输入笔记内容…" rows="5"></textarea>' +
                     '<div class="hl-modal-actions">' +
                         '<button class="hl-modal-btn hl-modal-cancel" id="hl-note-cancel">取消</button>' +
                         '<button class="hl-modal-btn hl-modal-save"   id="hl-note-save">保存</button>' +
-                    '</div>' +
-                '</div>';
-
-            document.body.appendChild(modal);
-
-            // 关闭弹框共用逻辑：若无任何标记则删除高亮记录
-            function closeModal() {
-                var id = modal.dataset.highlightId;
-                modal.style.display = 'none';
-                if (id) {
-                    var h = self.highlights.find(function (x) { return x.id === id; });
-                    if (h && !h.note && !h.color && !h.underline) self.removeHighlight(id);
+                    '</div></div>',
+                onClose: function () {
+                    // 取消、系统返回、点击遮罩都不能留下不可见的空记录。
+                    // 保存选区后会异步重载列表，不能用打开编辑器时的旧对象判断。
+                    var current = self.highlights.find(function (x) { return x.id === id; });
+                    if (!current) return;
+                    if (!current.note && !current.color && !current.underline) self.removeHighlight(id);
+                    if (onClose) onClose(current);
                 }
-            }
-
-            document.getElementById('hl-note-cancel').addEventListener('click', closeModal);
-            document.getElementById('hl-note-save').addEventListener('click', function () {
-                var id   = modal.dataset.highlightId;
-                var text = document.getElementById('hl-note-textarea').value.trim();
-                modal.style.display = 'none';
-                if (id) self.saveNote(id, text);
             });
-            modal.addEventListener('click', function (e) {
-                if (e.target === modal) { e._cxConsumed = true; closeModal(); }
+            if (!dlg) return;
+            var input = dlg.mask.querySelector('#hl-note-textarea');
+            var save = dlg.mask.querySelector('#hl-note-save');
+            dlg.mask.querySelector('.hl-note-quote').textContent = h.text || '';
+            input.value = h.note || '';
+            function checkText() { save.disabled = !input.value.trim(); }
+            checkText();
+            input.addEventListener('input', checkText);
+            dlg.mask.querySelector('#hl-note-cancel').addEventListener('click', dlg.close);
+            save.addEventListener('click', function () {
+                if (!input.value.trim()) return;
+                self.saveNote(id, input.value.trim());
+                dlg.close();
             });
-
-            // 防触摸滚动穿透 + 触摸遮罩空白区关闭（与 click 事件互补，不冲突）
-            if (window.CX && window.CX.lockOverlayScroll) {
-                window.CX.lockOverlayScroll(modal, closeModal);
-            }
+            input.focus();
         },
 
         // ─── 颜色子面板：绑定事件 ────────────────────────────────
@@ -1251,8 +1262,10 @@
         _syncColorPanel: function (panel, color, underline) {
             panel.querySelectorAll('.hl-color-dot').forEach(function (d) {
                 d.classList.toggle('selected', d.dataset.color === color);
+                d.setAttribute('aria-pressed', String(d.dataset.color === color));
             });
             panel.querySelector('.hl-underline-btn').classList.toggle('active', !!underline);
+            panel.querySelector('.hl-underline-btn').setAttribute('aria-pressed', String(!!underline));
             this._selectedColor     = color;        // 保留 null，不要回退到默认色
             this._selectedUnderline = !!underline;
         },
@@ -1262,6 +1275,10 @@
             ['hl-selection-menu', 'hl-annotation-menu'].forEach(function (id) {
                 var el = document.getElementById(id);
                 if (!el) return;
+                if (el.contains(document.activeElement) && el._anchor && el._anchor.isConnected) {
+                    el._anchor.focus({preventScroll:true});
+                }
+                el._anchor = null;
                 el.style.display = 'none';
                 var panel = el.querySelector('.hl-color-panel');
                 if (panel) panel.classList.remove('open');
@@ -1299,35 +1316,24 @@
 
             // ── 操作栏按钮显隐 ──
             var noteEditLabel = document.getElementById('hl-ann-edit-note-label');
-            if (noteEditLabel) noteEditLabel.textContent = h.note ? '编辑' : '笔记';
+            if (noteEditLabel) noteEditLabel.textContent = h.note ? '编辑笔记' : '添加笔记';
             document.getElementById('hl-ann-del-note').style.display = h.note ? '' : 'none';
 
             // 有标记时：显示修改+删除；无标记时：仅显示标记按钮
             var hasVisibleMark = !!(h.color || h.underline);
             var markLabel = document.getElementById('hl-ann-mark-label');
-            if (markLabel) markLabel.textContent = hasVisibleMark ? '修改' : '标记';
+            if (markLabel) markLabel.textContent = hasVisibleMark ? '修改标记' : '添加标记';
+            document.getElementById('hl-ann-modify-mark').setAttribute('aria-expanded', 'false');
             document.getElementById('hl-ann-del-mark').style.display = hasVisibleMark ? '' : 'none';
 
             var menu = document.getElementById('hl-annotation-menu');
-            this._positionMenuByRect(menu, targetEl.getBoundingClientRect());
-        },
-
-        showNoteEditor: function (id) {
-            var h     = this.highlights.find(function (x) { return x.id === id; });
-            var modal = document.getElementById('hl-note-modal');
-            modal.dataset.highlightId = id;
-            document.getElementById('hl-note-textarea').value = h ? (h.note || '') : '';
-            modal.style.display = 'flex';
-            setTimeout(function () { document.getElementById('hl-note-textarea').focus(); }, 100);
+            this._positionMenu(menu, targetEl);
         },
 
         // ─── 菜单定位 ─────────────────────────────────────────────
         // 始终用 position:fixed，避免 absolute+大 scrollY 时 top 超大触发页面滚动
-        _positionMenu: function (menu, range) {
-            this._positionMenuByRect(menu, range.getBoundingClientRect());
-        },
-
-        _positionMenuByRect: function (menu, rect) {
+        _positionMenu: function (menu, anchor) {
+            menu._anchor = anchor;
             menu.style.position  = 'fixed';
             menu.style.transform = 'none';
             // 先移出视口再显示，防止 position:fixed top:auto 首次出现时
@@ -1335,43 +1341,33 @@
             menu.style.top       = '-9999px';
             menu.style.left      = '-9999px';
             menu.style.display   = 'flex';
-            menu.style.opacity   = '0';
-            requestAnimationFrame(function () {
-                // 优先使用 visualViewport：软键盘弹出时 innerHeight 不准确
-                var vvp = window.visualViewport;
-                var vpH = vvp ? vvp.height : window.innerHeight;
-                var vpW = vvp ? vvp.width  : window.innerWidth;
+            menu.scrollTop = 0;
+            this._placeMenu(menu);
+        },
 
-                // 系统复制/选择菜单固定出现在选区上方约 50~80px 的区域内（含气泡、箭头和边距）
-                // 自定义菜单放在选区下方可完全避开；放在选区上方时需跳过该区域
-                var GAP_BELOW = 88;           // 放在选区下方时的间距（系统菜单在上方，不干扰）
-                var GAP_ABOVE = 78; // 放在选区上方时跳过系统菜单区后的总间距
-
-                var belowAvail = vpH - rect.bottom - GAP_BELOW;
-                var aboveAvail = rect.top - GAP_ABOVE;
-                var viewTop;
-                if (belowAvail >= menu.offsetHeight || belowAvail >= aboveAvail) {
-                    viewTop = rect.bottom + GAP_BELOW;
-                } else {
-                    viewTop = rect.top - menu.offsetHeight - GAP_ABOVE;
-                }
-                viewTop = Math.max(GAP_BELOW, Math.min(viewTop, vpH - menu.offsetHeight - 10));
-
-                var left = rect.left + rect.width / 2 - menu.offsetWidth / 2;
-                left = Math.max(10, Math.min(left, vpW - menu.offsetWidth - 10));
-
-                menu.style.left    = left + 'px';
-                menu.style.top     = viewTop + 'px';
-                // 菜单已可见，检测笔记内容是否溢出，决定是否显示展开按钮
-                if (menu.id === 'hl-annotation-menu') {
-                    var nb = document.getElementById('hl-ann-note-text');
-                    var eb = document.getElementById('hl-ann-expand');
-                    if (nb && eb && nb.textContent) {
-                        eb.style.display = nb.scrollHeight > nb.clientHeight ? '' : 'none';
-                    }
-                }
-                menu.style.opacity = '1';
-            });
+        // 展开笔记、调色板或旋转屏幕后按最终尺寸定位。仅文字选区需给系统复制气泡让位。
+        _placeMenu: function (menu) {
+            if (!menu || !menu._anchor || menu.style.display === 'none') return;
+            var rect = menu._anchor.getBoundingClientRect();
+            var vp = window.visualViewport;
+            var width = vp ? vp.width : window.innerWidth;
+            var height = vp ? vp.height : window.innerHeight;
+            var x = vp ? vp.offsetLeft : 0, y = vp ? vp.offsetTop : 0;
+            var selecting = menu.id === 'hl-selection-menu';
+            var gap = selecting ? 78 : 10;
+            menu.style.maxHeight = Math.max(0, height - 20) + 'px';
+            menu.style.maxWidth = Math.min(selecting ? 340 : 360, width - 20) + 'px';
+            if (!selecting) {
+                var body = document.getElementById('hl-ann-note-text');
+                document.getElementById('hl-ann-expand').style.display = body.scrollHeight > body.clientHeight ? '' : 'none';
+            }
+            var w = menu.offsetWidth, h = menu.offsetHeight;
+            var below = y + height - rect.bottom - gap - 10;
+            var above = rect.top - y - gap - 10;
+            var top = below >= h || below >= above ? rect.bottom + gap : rect.top - h - gap;
+            var left = rect.left + (rect.width - w) / 2;
+            menu.style.left = Math.max(x + 10, Math.min(left, x + width - w - 10)) + 'px';
+            menu.style.top = Math.max(y + 10, Math.min(top, y + height - h - 10)) + 'px';
         },
 
         // ─── 事件监听 ─────────────────────────────────────────────
@@ -1381,6 +1377,11 @@
             this._listenersSetup = true;
             var self = this;
             var _showTimer = null;
+            function reposition() {
+                self._placeMenu(document.getElementById('hl-selection-menu'));
+                self._placeMenu(document.getElementById('hl-annotation-menu'));
+            }
+            (window.visualViewport || window).addEventListener('resize', reposition);
 
             // 仅隐藏选择菜单（不影响标注菜单）
             function _hideSelMenu() {
@@ -1427,7 +1428,9 @@
 
                 if (ni) {
                     e.stopPropagation();
+                    e._cxConsumed = true;
                     self.showAnnotationMenu(ni.dataset.highlightId, ni);
+                    if (e.detail === 0) document.getElementById('hl-ann-edit-note').focus({preventScroll:true});
                     return;
                 }
                 if (hl) {

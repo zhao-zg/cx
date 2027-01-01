@@ -58,9 +58,17 @@
     // ── 2. 图片查看器 ────────────────────────────────────────────────────────
     // 单图模式：居中显示，支持双指缩放、双击还原
     // 多图模式：全屏竖向滚动容器，所有图片上下排列，自然滚动查看
+    document.addEventListener('keydown', function (e) {
+        if (e.defaultPrevented || e.isComposing || (e.key !== 'Enter' && e.key !== ' ')) return;
+        if (e.target.matches && e.target.matches('img[aria-controls="imageViewer"]')) {
+            e.preventDefault();
+            if (!e.repeat) e.target.click();
+        }
+    });
     CX.ImageViewer = (function () {
         var _ready = false;
         var overlay, singleContent, singleImg, scrollEl, closeBtn;
+        var opener, previousOverflow;
         var _scale = 1, _tx = 0, _ty = 0;
         var _pinchStartDist = 0, _pinchStartScale = 1;
         var _panStartX = 0, _panStartY = 0, _panStartTx = 0, _panStartTy = 0;
@@ -91,9 +99,13 @@
             if (!overlay || !overlay.classList.contains('show')) return;
 
             overlay.classList.remove('show', 'portrait', 'multi');
-            document.body.style.overflow = '';
+            document.body.style.overflow = previousOverflow;
+            _lastTap = 0;
+            singleImg.onload = null;
             resetTransform();
             scrollEl.innerHTML = '';
+            if (opener && opener.isConnected) opener.focus({preventScroll:true});
+            opener = null;
 
             // 消耗 backStack 条目（主动关闭时调用；系统返回键触发时已自动消耗）
             if (_inBackStack) {
@@ -182,13 +194,15 @@
 
             var wrap = document.createElement('div');
             wrap.innerHTML = [
-                '<div id="imageViewer" class="image-viewer-overlay">',
+                '<div id="imageViewer" class="image-viewer-overlay" role="dialog" aria-modal="true" aria-label="图片查看器">',
                 '  <button class="image-viewer-share-btn" id="viewerShare" title="分享/保存" aria-label="分享/保存">' +
                     (window.CX_ICON ? window.CX_ICON('share-2') : '分享') + '</button>',
+                '  <button type="button" class="image-viewer-close" id="viewerClose" aria-label="关闭图片查看器" title="关闭">' +
+                    (window.CX_ICON ? window.CX_ICON('x') : '×') + '</button>',
                 '  <div class="image-viewer-content" id="viewerContent">',
                 '    <img id="viewerImage" src="" alt="查看图片">',
                 '  </div>',
-                '  <div class="image-viewer-scroll" id="viewerScroll"></div>',
+                '  <div class="image-viewer-scroll" id="viewerScroll" tabindex="0" role="region" aria-label="浏览多张图片"></div>',
                 '  <span class="image-viewer-hint" id="viewerHint"></span>',
                 '</div>'
             ].join('');
@@ -199,6 +213,7 @@
             singleImg     = document.getElementById('viewerImage');
             scrollEl      = document.getElementById('viewerScroll');
             closeBtn      = document.getElementById('viewerClose');
+            closeBtn.addEventListener('click', close);
 
             // ── 单图模式：双击还原，单击关闭 ───────────────────────
             singleImg.addEventListener('touchend', function (e) {
@@ -300,17 +315,27 @@
         function open(src, images, idx) {
             init();
             var hint = document.getElementById('viewerHint');
+            var wasOpen = overlay.classList.contains('show');
+            if (!wasOpen) {
+                opener = document.activeElement;
+                previousOverflow = document.body.style.overflow;
+            }
+            singleImg.onload = null;
             overlay.classList.remove('portrait', 'multi');
             overlay.classList.add('show');
             document.body.style.overflow = 'hidden';
+            overlay.scrollTop = 0;
+            closeBtn.focus({preventScroll:true});
 
             // 注册到 backStack，支持系统返回键关闭
-            if (window.CX && window.CX.backStack) {
+            if (!wasOpen && window.CX && window.CX.backStack) {
                 _inBackStack = true;
-                window.CX.backStack.push(function () {
+                var closeViewer = function () {
                     _inBackStack = false;
                     close();
-                });
+                };
+                closeViewer.dialogMask = overlay;
+                window.CX.backStack.push(closeViewer);
             }
 
             if (Array.isArray(images) && images.length > 1) {
@@ -319,7 +344,7 @@
                 singleContent.style.display = 'none';
                 var shareBtn = document.getElementById('viewerShare');
                 if (shareBtn) shareBtn.style.display = '';
-                if (hint) hint.textContent = '上下滑动查看 · 单击关闭 · 双击返回顶部';
+                if (hint) hint.textContent = '上下滑动浏览 · 轻点图片关闭';
 
                 scrollEl.innerHTML = '';
                 for (var i = 0; i < images.length; i++) {

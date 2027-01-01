@@ -439,7 +439,7 @@
     el.addEventListener('keydown', function (e) {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       var target = e.target && e.target.closest ? e.target.closest('[data-cx-ap-action="open"]') : null;
-      if (!target) return;
+      if (!target || target.tagName === 'BUTTON') return; // 原生按钮自带键盘激活
       e.preventDefault();
       openHomeTarget();
     });
@@ -576,6 +576,7 @@
     var seq = ++homeSeq;
     if (!cfg || !cfg.enabled || !cfg.path) {
       homeTarget = null;
+      el.className = 'cx-auto-progress-card';
       el.style.display = 'none';
       el.innerHTML = '';
       return;
@@ -589,13 +590,26 @@
       homeTarget = result;
       var label = trainingLabel(result.training, result.path);
       var chapterLabel = '第' + escapeHtml(result.chapterNumber) + '篇';
+      current.className = 'cx-auto-progress-card';
+      current.style.display = '';
+      // 新版「自动进度」设置在快捷栏中，今日入口只负责打开计划篇目。
+      if (win.CX_IS_CLASSIC_UI && !win.CX_IS_CLASSIC_UI()) {
+        var season = String(result.training.season || '').replace(/^\d{1,2}(?:\s+|$)/, '');
+        if (season) label = [result.training.year, season].filter(Boolean).join(' ');
+        current.innerHTML =
+          '<button type="button" class="cx-weekly-progress-main reading-link" data-cx-ap-action="open">' +
+            '<span class="reading-label">' + (result.view === 'cx' ? '今日晨读' : '今日纲目') + '</span>' +
+            '<span class="reading-detail">' + escapeHtml(label) + ' · ' + chapterLabel + ' · ' + escapeHtml(result.dayLabel) + '</span>' +
+            (result.chapterTitle ? '<span class="reading-title">' + escapeHtml(result.chapterTitle) + '</span>' : '') +
+            (win.CX_ICON ? win.CX_ICON('arrow-right') : '') +
+          '</button>';
+        return;
+      }
       var chapterTitle = result.chapterTitle ? ' · ' + escapeHtml(result.chapterTitle) : '';
       var dayBadge = '<span class="cx-weekly-progress-day">' + escapeHtml(result.dayLabel) + '</span>';
       var dayHint = result.dayIndex >= 0
         ? '今日' + result.dayLabel + '晨兴'
         : '今日' + result.dayLabel + '纲目';
-      current.className = 'cx-auto-progress-card';
-      current.style.display = '';
       current.innerHTML =
         '<div class="cx-weekly-progress">' +
           '<div class="cx-weekly-progress-main" role="button" tabindex="0" data-cx-ap-action="open" aria-label="打开今日阅读">' +
@@ -665,6 +679,7 @@
     var closed = false;
     var dlg = win.CX.openDialog({
       id: 'cxAutoProgressDialogMask',
+      label: '自动进度',
       html: '',
       onClose: function () { closed = true; }
     });
@@ -690,7 +705,7 @@
     mask.innerHTML =
       '<div class="cx-dialog cx-auto-progress-dialog">' +
         '<div class="cx-dialog-title">自动进度</div>' +
-        '<div class="cx-dialog-desc">选择本周正在读的训练和篇目。之后每周一自动切换到下一篇；每天首次打开会定位到对应篇今天的周几（周一至周六晨兴、主日纲目）。当前训练读完后进入下一篇训练的第一篇。</div>' +
+        '<div class="cx-dialog-desc">选好本周篇目后，每周一自动前进一篇。周一至周六读晨兴，主日读纲目。读完后自动进入下一组训练。</div>' +
         '<div class="cx-ap-form">' +
           '<div class="pref-row cx-ap-enable">' +
             '<div class="pref-label-wrap">' +
@@ -698,7 +713,7 @@
               '<span class="pref-desc">关闭后首页不再显示本周进度</span>' +
             '</div>' +
             '<label class="pref-toggle">' +
-              '<input type="checkbox" id="cxAutoProgressEnable"' + (enabled ? ' checked' : '') + '>' +
+              '<input type="checkbox" id="cxAutoProgressEnable" aria-label="启用自动进度"' + (enabled ? ' checked' : '') + '>' +
               '<span class="pref-toggle-slider"></span>' +
             '</label>' +
           '</div>' +
@@ -706,7 +721,7 @@
           '<select id="cxAutoProgressTraining" class="cx-ap-select">' + options + '</select>' +
           '<label class="cx-ap-label" for="cxAutoProgressChapter">本周篇目</label>' +
           '<select id="cxAutoProgressChapter" class="cx-ap-select" disabled><option value="">加载中...</option></select>' +
-          '<div class="cx-ap-status" id="cxAutoProgressStatus"></div>' +
+          '<div class="cx-ap-status" id="cxAutoProgressStatus" role="status"></div>' +
         '</div>' +
         '<div class="cx-dialog-actions">' +
           '<button type="button" class="cx-dialog-cancel" data-action="cancel">取消</button>' +

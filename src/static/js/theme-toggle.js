@@ -309,11 +309,39 @@
         };
     };
 
+    // 只在弹层边界接管 Tab，保留输入框、选单等控件的原生键盘行为。
+    window.CX.trapTab = function(e, root) {
+        if (e.key !== 'Tab' || e.defaultPrevented) return;
+        var controls = Array.from(root.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')).filter(function(el) {
+            return el.tabIndex >= 0 && !el.disabled && !el.closest('[inert]') &&
+                el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+        });
+        var first = controls[0], last = controls[controls.length - 1];
+        if (controls.indexOf(document.activeElement) < 0 || document.activeElement === (e.shiftKey ? first : last)) {
+            e.preventDefault();
+            ((e.shiftKey ? last : first) || root).focus();
+        }
+    };
+    // 以返回栈为准，不按 DOM 顺序猜测顶层。图片查看器、更新子页等自有栈帧优先。
+    document.addEventListener('keydown', function(e) {
+        if (e.isComposing || (e.key !== 'Escape' && e.key !== 'Tab')) return;
+        var top = _stack[_stack.length - 1];
+        var mask = top && top.dialogMask;
+        if (!mask || !mask.isConnected) return;
+        if (e.key === 'Tab') window.CX.trapTab(e, mask);
+        else {
+            e.preventDefault();
+            if (!e.repeat) history.back();
+        }
+        e.stopImmediatePropagation();
+    }, true);
+
     // ── CX.openDialog：通用弹框工厂 ─────────────────────────────────────────
     // 统一处理：遮罩创建、lockOverlayScroll、backStack 注册、遮罩点击关闭。
-    // opts: { id, html, className, onClose }
+    // opts: { id, html, label, className, onClose }
     //   id        — 重复打开守卫（可选）
     //   html      — 遮罩内的 innerHTML
+    //   label     — 无现成标题或异步填充时的对话框名称
     //   className — 遮罩 class，默认 'cx-dialog-mask'
     //   onClose   — 关闭后回调（可选）
     // 返回 { mask, close } 或 null（id 重复时）
@@ -323,17 +351,33 @@
         if (opts.id) mask.id = opts.id;
         mask.className = opts.className || 'cx-dialog-mask';
         mask.innerHTML = opts.html || '';
+        var opener = document.activeElement;
+        var dialog = mask.querySelector('[role="dialog"],[role="alertdialog"]') || mask;
+        dialog.tabIndex = -1;
+        if (dialog === mask) dialog.setAttribute('role', 'dialog');
+        dialog.setAttribute('aria-modal', 'true');
+        var label = mask.querySelector('.cx-dialog-title,.hl-modal-title,.cx-note-expanded-title,.cx-feedback-title,.cx-sponsor-title,[class$="-title"],h2,h3');
+        if (!dialog.hasAttribute('aria-label') && !dialog.hasAttribute('aria-labelledby') && (opts.label || label)) {
+            dialog.setAttribute('aria-label', opts.label || label.textContent.trim());
+        }
         document.body.appendChild(mask);
+        dialog.focus({preventScroll:true});
         var _closed = false;
         function _destroy() {
             if (_closed) return; _closed = true;
             if (mask.parentNode) mask.parentNode.removeChild(mask);
+            if (opener && opener.isConnected) opener.focus({preventScroll:true});
             if (opts.onClose) opts.onClose();
         }
         // 系统返回键（popstate）触发：只移除 DOM，无需再调 history.back()
-        window.CX.backStack.push(function() { _destroy(); });
+        _destroy.dialogMask = mask;
+        window.CX.backStack.push(_destroy);
         // 主动关闭（按钮/遮罩点击）：移除 DOM + 消耗 history 记录
-        function close() { _destroy(); window.CX.backStack.pop(); }
+        function close() {
+            if (_closed || _stack[_stack.length - 1] !== _destroy) return;
+            window.CX.backStack.pop();
+            _destroy();
+        }
         // lockOverlayScroll 统一处理防滚动穿透 + 防点击穿透（touchend → history.back）
         // 点遮罩空白：优先走 history.back()，让 backStack 决定行为（回退历史层或关闭弹框）
         window.CX.lockOverlayScroll(mask, function() { try { history.back(); } catch(e) {} });
@@ -354,7 +398,7 @@
     const defaultSizeIndex = 2; // 默认18px
     let currentSizeIndex = defaultSizeIndex;
     // 状态栏 / meta[name=theme-color]：cool/dark 用 --surface，warm 用 --surface-alt（比 surface 暖但不偏深）
-    const themeMetaColors = {
+    const themeMetaColors = window.CX_THEME_COLORS || {
         cool: '#fafbff',
         warm: '#F7F2E8',
         dark: '#181b21'
@@ -477,46 +521,23 @@
         });
     }
 
-    // 根据服务器可达性更新依赖网络的 UI 元素
+    function isPwaUpdateEnv() {
+        var standalone = window.CX.isStandalonePWA ? window.CX.isStandalonePWA()
+            : navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+        return !!standalone && ('caches' in window);
+    }
+
+    // PWA 从当前站点检查热更，不依赖 APK 镜像探测；离线或探测失败时也要保留重试入口。
     // reachable: true=可达, false=不可达, null=未知（未探测，按可达显示按钮）
     function updateServerDependentButtons(reachable) {
         var updateBtn = document.getElementById('checkUpdateBtn');
         var feedbackBtn = document.getElementById('feedbackBtn');
         var autoCheckSection = document.getElementById('autoCheckSection');
-
-        if (reachable === false) {
-            if (updateBtn) updateBtn.style.display = 'none';
-            if (feedbackBtn) feedbackBtn.style.display = 'none';
-            if (autoCheckSection) autoCheckSection.style.display = 'none';
-        } else {
-            // reachable === true 或 null（未知）：按可达显示按钮
-            // 恢复检查更新按钮（仅对应环境）
-            if (updateBtn) {
-                var _isCap = !!(window.Capacitor && window.Capacitor.isNativePlatform &&
-                                 window.Capacitor.isNativePlatform());
-                var _isSA  = (window.navigator.standalone === true) ||
-                             (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches ||
-                                                    window.matchMedia('(display-mode: fullscreen)').matches ||
-                                                    window.matchMedia('(display-mode: minimal-ui)').matches));
-                if (_isCap || (_isSA && ('caches' in window))) {
-                    updateBtn.style.display = 'inline-flex';
-                }
-            }
-            // 恢复问题反馈按钮
-            if (feedbackBtn) feedbackBtn.style.display = 'inline-flex';
-            // 恢复自动检查更新偏好设置
-            if (autoCheckSection) {
-                var _isCap2 = !!(window.Capacitor && window.Capacitor.isNativePlatform &&
-                                  window.Capacitor.isNativePlatform());
-                var _isSA2  = (window.navigator.standalone === true) ||
-                              (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches ||
-                                                     window.matchMedia('(display-mode: fullscreen)').matches ||
-                                                     window.matchMedia('(display-mode: minimal-ui)').matches));
-                if (_isCap2 || (_isSA2 && ('caches' in window))) {
-                    autoCheckSection.style.display = '';
-                }
-            }
-        }
+        var isCap = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+        var canUpdate = isCap ? reachable !== false : isPwaUpdateEnv();
+        if (updateBtn) updateBtn.style.display = canUpdate ? 'inline-flex' : 'none';
+        if (autoCheckSection) autoCheckSection.style.display = canUpdate ? '' : 'none';
+        if (feedbackBtn) feedbackBtn.style.display = reachable === false ? 'none' : 'inline-flex';
     }
 
     // 暴露给外部（app-update.js 竞速完成后刷新依赖可达性的按钮状态）
@@ -611,11 +632,17 @@
                 }
             }).catch(function() {});
         })();
-        // 优先挂在标题区内，让按钮与页头排版对齐；没有标题区时回退到容器/body
-        const containerEl = document.querySelector('.header') || document.querySelector('.container') || document.body;
+        // 经典界面：设置按钮按旧版挂在 .container 上；新版挂在 .header 上让按钮与页头排版对齐
+        const containerEl = (getInitialUiStyle() === 'classic')
+            ? (document.querySelector('.container') || document.body)
+            : (document.querySelector('.header') || document.querySelector('.container') || document.body);
         
         // 创建设置按钮
-        const toggleBtn = document.createElement('div');
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.setAttribute('aria-label', '设置');
+        toggleBtn.setAttribute('aria-controls', 'themePanel');
+        toggleBtn.setAttribute('aria-expanded', 'false');
         toggleBtn.className = 'theme-toggle-btn';
         toggleBtn.onclick = toggleThemePanel;
         toggleBtn.title = '设置';
@@ -633,36 +660,42 @@
         const panel = document.createElement('div');
         panel.className = 'theme-panel';
         panel.id = 'themePanel';
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-label', '设置');
+        panel.setAttribute('aria-modal', 'true');
         panel.innerHTML = `
             <div class="theme-panel-header">
                 <div class="theme-panel-title">设置</div>
                 <button class="theme-panel-close" onclick="toggleThemePanel()" title="关闭" aria-label="关闭">${cxIcon('x')}</button>
             </div>
+
+            <div class="theme-section">
+                <div class="theme-section-title">界面风格</div>
+                <div class="theme-options">
+                    <button type="button" class="theme-option ui-style-option" data-ui-style-opt="modern" onclick="setUiStyle('modern')">
+                        <span class="theme-option-content"><span class="theme-radio"></span><span class="theme-label">新版</span></span>
+                    </button>
+                    <button type="button" class="theme-option ui-style-option" data-ui-style-opt="classic" onclick="setUiStyle('classic')">
+                        <span class="theme-option-content"><span class="theme-radio"></span><span class="theme-label">经典版</span></span>
+                    </button>
+                </div>
+            </div>
             
             <div class="theme-section">
                 <div class="theme-section-title">阅读模式</div>
                 <div class="theme-options">
-                    <div class="theme-option" data-theme="warm" onclick="setTheme('warm')">
-                        <div class="theme-preview warm"><div class="tp-bar"></div><div class="tp-body"><div class="tp-line"></div><div class="tp-line short"></div><div class="tp-line"></div></div></div>
-                        <div class="theme-option-content">
-                            <div class="theme-radio"></div>
-                            <div class="theme-label">暖色</div>
-                        </div>
-                    </div>
-                    <div class="theme-option" data-theme="cool" onclick="setTheme('cool')">
-                        <div class="theme-preview cool"><div class="tp-bar"></div><div class="tp-body"><div class="tp-line"></div><div class="tp-line short"></div><div class="tp-line"></div></div></div>
-                        <div class="theme-option-content">
-                            <div class="theme-radio"></div>
-                            <div class="theme-label">冷色</div>
-                        </div>
-                    </div>
-                    <div class="theme-option" data-theme="dark" onclick="setTheme('dark')">
-                        <div class="theme-preview dark"><div class="tp-bar"></div><div class="tp-body"><div class="tp-line"></div><div class="tp-line short"></div><div class="tp-line"></div></div></div>
-                        <div class="theme-option-content">
-                            <div class="theme-radio"></div>
-                            <div class="theme-label">夜间</div>
-                        </div>
-                    </div>
+                    <button type="button" class="theme-option" data-theme="warm" onclick="setTheme('warm')">
+                        <span class="theme-preview warm"><span class="tp-bar"></span><span class="tp-body"><span class="tp-line"></span><span class="tp-line short"></span><span class="tp-line"></span></span></span>
+                        <span class="theme-option-content"><span class="theme-radio"></span><span class="theme-label">暖色</span></span>
+                    </button>
+                    <button type="button" class="theme-option" data-theme="cool" onclick="setTheme('cool')">
+                        <span class="theme-preview cool"><span class="tp-bar"></span><span class="tp-body"><span class="tp-line"></span><span class="tp-line short"></span><span class="tp-line"></span></span></span>
+                        <span class="theme-option-content"><span class="theme-radio"></span><span class="theme-label">冷色</span></span>
+                    </button>
+                    <button type="button" class="theme-option" data-theme="dark" onclick="setTheme('dark')">
+                        <span class="theme-preview dark"><span class="tp-bar"></span><span class="tp-body"><span class="tp-line"></span><span class="tp-line short"></span><span class="tp-line"></span></span></span>
+                        <span class="theme-option-content"><span class="theme-radio"></span><span class="theme-label">夜间</span></span>
+                    </button>
 
                 </div>
             </div>
@@ -670,24 +703,15 @@
             <div class="theme-section">
                 <div class="theme-section-title">阅读语言</div>
                 <div class="theme-options">
-                    <div class="theme-option lang-option" data-lang="cn" onclick="setLangMode('cn')">
-                        <div class="theme-option-content">
-                            <div class="theme-radio"></div>
-                            <div class="theme-label">中文</div>
-                        </div>
-                    </div>
-                    <div class="theme-option lang-option" data-lang="enchs" onclick="setLangMode('enchs')">
-                        <div class="theme-option-content">
-                            <div class="theme-radio"></div>
-                            <div class="theme-label">英中对照</div>
-                        </div>
-                    </div>
-                    <div class="theme-option lang-option" data-lang="en" onclick="setLangMode('en')">
-                        <div class="theme-option-content">
-                            <div class="theme-radio"></div>
-                            <div class="theme-label">纯英文</div>
-                        </div>
-                    </div>
+                    <button type="button" class="theme-option lang-option" data-lang="cn" onclick="setLangMode('cn')">
+                        <span class="theme-option-content"><span class="theme-radio"></span><span class="theme-label">中文</span></span>
+                    </button>
+                    <button type="button" class="theme-option lang-option" data-lang="enchs" onclick="setLangMode('enchs')">
+                        <span class="theme-option-content"><span class="theme-radio"></span><span class="theme-label">英中对照</span></span>
+                    </button>
+                    <button type="button" class="theme-option lang-option" data-lang="en" onclick="setLangMode('en')">
+                        <span class="theme-option-content"><span class="theme-radio"></span><span class="theme-label">纯英文</span></span>
+                    </button>
                 </div>
             </div>
             
@@ -709,19 +733,22 @@
                                min="0" max="7" step="1" value="2" aria-label="字体大小"
                                oninput="handleFontSliderChange(this.value)">
                         <button type="button" class="font-step-btn font-step-large" id="fontSizePlus" title="增大字号" aria-label="增大字号">A+</button>
-                        <span class="font-size-value" id="fontSizeDisplay" title="点按恢复默认 18px">18px</span>
+                        <button type="button" class="font-size-value" id="fontSizeDisplay" title="恢复默认字号 18px">18px</button>
                     </div>
                 </div>
             </div>
 
             <div class="theme-section" id="settingsActionsSection" style="display:none">
                 <div class="theme-section-title">内容与数据</div>
-                <div class="actions-grid">
+                <div class="actions-grid content-actions">
                     <button class="action-btn" id="resourceMgrBtn">
                         <span class="cache-icon">${cxIcon('package')}</span><span class="cache-text">资源管理</span>
                     </button>
                     <button class="action-btn" id="bookmarkListBtn">
                         <span class="cache-icon">${cxIcon('bookmark')}</span><span class="cache-text">我的书签</span>
+                    </button>
+                    <button type="button" class="action-btn" id="dataSyncBtn">
+                        <span class="cache-icon">${cxIcon('repeat')}</span><span class="cache-text">数据与同步</span>
                     </button>
                     <button class="action-btn danger" id="clearDataBtn" style="display:none">
                         <span class="cache-icon">${cxIcon('trash')}</span><span class="cache-text">清理数据</span>
@@ -787,6 +814,8 @@
         syncThemeColor(initialTheme);
         // 加载阅读语言选中态
         updateLangUI(getInitialLangMode());
+        // 加载界面风格选中态
+        updateUiStyleUI(getInitialUiStyle());
         
         // 加载保存的字体大小
         const savedSize = localStorage.getItem('globalFontSize');
@@ -825,16 +854,6 @@
                 }
                 e._cxConsumed = true;
                 window.toggleThemePanel(); // 通过统一入口关闭，消耗 history
-            }
-        });
-
-        // ESC键关闭面板
-        document.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape') {
-                const panel = document.getElementById('themePanel');
-                if (panel && panel.classList.contains('show')) {
-                window.toggleThemePanel(); // 通过统一入口关闭，消耗 history
-                }
             }
         });
 
@@ -909,6 +928,24 @@
             }
         })();
 
+        // 先关闭设置面板，避免它与同步面板同时消费返回键。
+        var syncBtn = document.getElementById('dataSyncBtn');
+        if (syncBtn) syncBtn.addEventListener('click', function() {
+            if (!window.CX.sync || !window.CX.sync.show) {
+                statusEl.className = 'cache-status error';
+                statusEl.textContent = '同步组件未加载，请刷新后重试';
+                return;
+            }
+            // 播放或暂停时，退出页面的旧播放状态会把刚同步的进度写回。
+            var speech = window.CXSpeech;
+            if (speech && speech.getState && speech.getState() !== 'idle' && speech.cancel) {
+                if (!window.confirm('是否保存当前进度并停止朗读，继续打开数据与同步？')) return;
+                speech.cancel();
+            }
+            window.toggleThemePanel();
+            setTimeout(function() { window.CX.sync.show(); }, 300);
+        });
+
         // 字体诊断入口已移入「问题反馈」弹窗（见 showFeedbackDialog，APK 环境动态注入）
 
         // 环境检测
@@ -916,11 +953,7 @@
         var isCapacitor = !!(window.Capacitor && window.Capacitor.isNativePlatform &&
                              window.Capacitor.isNativePlatform());
         var isAndroid = /Android/i.test(ua);
-        var isIOS = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
-        var isStandalone = (window.navigator.standalone === true) ||
-                           (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches ||
-                                                  window.matchMedia('(display-mode: fullscreen)').matches ||
-                                                  window.matchMedia('(display-mode: minimal-ui)').matches));
+        var isPwa = !isCapacitor && isPwaUpdateEnv();
 
         // ── 清理数据（所有页面）──────────────────────────
         var clearBtn = document.getElementById('clearDataBtn');
@@ -932,11 +965,9 @@
             });
         }
 
-        // ── 检查更新（Capacitor APK / PWA standalone，服务器可达时显示）─────
+        // ── 检查更新（Capacitor APK / PWA standalone）─────
         var updateBtn = document.getElementById('checkUpdateBtn');
-        var updateBtnEnvMatch = false;
         if (isCapacitor) {
-            updateBtnEnvMatch = true;
             if (updateBtn) {
                 updateBtn.addEventListener('click', function() {
                     if (window.AppUpdate && window.AppUpdate.showCloudflareUpdateDialog) {
@@ -944,8 +975,7 @@
                     }
                 });
             }
-        } else if (isStandalone && ('caches' in window)) {
-            updateBtnEnvMatch = true;
+        } else if (isPwa) {
             if (updateBtn) {
                 updateBtn.addEventListener('click', function() {
                     var root = window.CX_ROOT || './';
@@ -955,19 +985,11 @@
                 });
             }
         }
-        // 默认隐藏（HTML 模板已设 display:none），仅确认服务器可达且环境匹配时才显示
-        // 可达性检查是异步的，检查完成后由 updateServerDependentButtons 恢复显示
-        // CX_SERVERS_REACHABLE 为 null 时表示未探测（关闭自动更新），按可达显示
-        if (updateBtn) {
-            updateBtn.style.display = (updateBtnEnvMatch && window.CX_SERVERS_REACHABLE !== false) ? 'inline-flex' : 'none';
-        }
+        updateServerDependentButtons(window.CX_SERVERS_REACHABLE);
 
-        // ── 自动检查更新偏好设置（Capacitor APK / PWA standalone，服务器可达时显示）──
-        var autoCheckEnvMatch = isCapacitor || (isStandalone && ('caches' in window));
-        if (autoCheckEnvMatch) {
-            var autoCheckSection = document.getElementById('autoCheckSection');
+        // ── 自动检查更新偏好设置（Capacitor APK / PWA standalone）──
+        if (isCapacitor || isPwa) {
             var autoCheckToggle  = document.getElementById('autoCheckUpdateToggle');
-            if (autoCheckSection) autoCheckSection.style.display = (window.CX_SERVERS_REACHABLE !== false) ? '' : 'none';
             if (autoCheckToggle) {
                 try {
                     autoCheckToggle.checked = (window.CXHotUpdate && typeof window.CXHotUpdate.getAutoCheckSetting === 'function')
@@ -1048,37 +1070,12 @@
             }
         }
 
-        // ── 安装到桌面（PWA / iOS）────────────────────────
+        // 安装事件由首页提前捕获，面板重建时读取当前状态。
         var installBtn = document.getElementById('installBtn');
-        if (installBtn) {
-            if (isIOS && !isStandalone) {
-                // iOS：直接显示，点击给出操作指引
-                installBtn.style.display = 'inline-flex';
-                installBtn.addEventListener('click', function() {
-                    if (window.CX.installIOS) { window.CX.installIOS(); return; }
-                    if (statusEl) {
-                        statusEl.innerHTML = '请点击浏览器底部 <strong>分享按钮 ' + (window.CX_ICON ? window.CX_ICON('arrow-up') : '↑') + '</strong>，然后选择 <strong>"添加到主屏幕"</strong>';
-                        statusEl.className = 'cache-status';
-                    }
-                });
-            } else {
-                // Chrome/Edge：等 beforeinstallprompt 后显示
-                window.addEventListener('beforeinstallprompt', function(e) {
-                    e.preventDefault();
-                    window._pwaInstallPrompt = e;
-                    installBtn.style.display = 'inline-flex';
-                });
-                installBtn.addEventListener('click', function() {
-                    if (window.CX.installPWA) { window.CX.installPWA(); return; }
-                    var p = window._pwaInstallPrompt;
-                    if (!p) return;
-                    window._pwaInstallPrompt = null;
-                    p.prompt();
-                    p.userChoice.then(function() { installBtn.style.display = 'none'; });
-                });
-            }
+        if (installBtn && window.CX.canInstallPWA && window.CX.canInstallPWA()) {
+            installBtn.style.display = 'inline-flex';
+            installBtn.addEventListener('click', window.CX.installPWA);
         }
-
     }
 
     // 清除数据对话框（所有页面共用）
@@ -1092,24 +1089,24 @@
                 '  <div class="cx-dialog-title">清除数据</div>',
                 '  <div class="cx-dialog-desc">选择要清除的内容</div>',
                 '  <div class="cx-dialog-opts">',
-                '    <div class="cx-dialog-opt selected" data-val="regular">',
-                '      <div class="cx-dialog-opt-icon">' + cxIcon('archive') + '</div>',
-                '      <div class="cx-dialog-opt-body">',
-                '        <div class="cx-dialog-opt-title">常规数据</div>',
-                '        <div class="cx-dialog-opt-sub">离线缓存、阅读进度、字体语速设置<br>保留划线笔记</div>',
-                '      </div>',
-                '    </div>',
-                '    <div class="cx-dialog-opt" data-val="notes">',
-                '      <div class="cx-dialog-opt-icon">' + cxIcon('sticky-note') + '</div>',
-                '      <div class="cx-dialog-opt-body">',
-                '        <div class="cx-dialog-opt-title">划线笔记</div>',
-                '        <div class="cx-dialog-opt-sub">仅清除所有划线和高亮<br>保留其他设置</div>',
-                '      </div>',
-                '    </div>',
+                '    <button type="button" class="cx-dialog-opt selected" data-val="regular" aria-pressed="true">',
+                '      <span class="cx-dialog-opt-icon">' + cxIcon('archive') + '</span>',
+                '      <span class="cx-dialog-opt-body">',
+                '        <span class="cx-dialog-opt-title">常规数据</span>',
+                '        <span class="cx-dialog-opt-sub">清除本地导入的训练、离线缓存、阅读进度、设置及同步记录和地址。保留书签、划线和笔记，不删除服务器数据。</span>',
+                '      </span>',
+                '    </button>',
+                '    <button type="button" class="cx-dialog-opt" data-val="notes" aria-pressed="false">',
+                '      <span class="cx-dialog-opt-icon">' + cxIcon('sticky-note') + '</span>',
+                '      <span class="cx-dialog-opt-body">',
+                '        <span class="cx-dialog-opt-title">划线和笔记</span>',
+                '        <span class="cx-dialog-opt-sub">删除本机所有划线、高亮和笔记正文。保留书签、训练资源和其他设置。</span>',
+                '      </span>',
+                '    </button>',
                 '  </div>',
                 '  <div class="cx-dialog-actions">',
                 '    <button class="cx-dialog-cancel" data-action="cancel">取消</button>',
-                '    <button class="cx-dialog-confirm" data-action="confirm">确定清除</button>',
+                '    <button class="cx-dialog-confirm" data-action="confirm">清除常规数据</button>',
                 '  </div>',
                 '</div>'
             ].join('')
@@ -1117,15 +1114,18 @@
         if (!dlg) return;
 
         // 用事件委托代替多个 getElementById，避免时序问题
-        dlg.mask.addEventListener('click', function(e) {
+        dlg.mask.addEventListener('click', async function(e) {
             var t = e.target;
             // 选项卡片点击
             var opt = t.closest ? t.closest('.cx-dialog-opt') : null;
             if (opt && opt.getAttribute('data-val')) {
                 selected = opt.getAttribute('data-val');
                 var opts = dlg.mask.querySelectorAll('.cx-dialog-opt');
-                for (var i = 0; i < opts.length; i++) { opts[i].classList.remove('selected'); }
-                opt.classList.add('selected');
+                for (var i = 0; i < opts.length; i++) {
+                    opts[i].classList.toggle('selected', opts[i] === opt);
+                    opts[i].setAttribute('aria-pressed', String(opts[i] === opt));
+                }
+                dlg.mask.querySelector('[data-action="confirm"]').textContent = selected === 'regular' ? '清除常规数据' : '清除划线和笔记';
                 return;
             }
             // 取消按钮（t === mask 由 openDialog 统一处理）
@@ -1138,6 +1138,19 @@
                 dlg.close();
                 var statusEl = document.getElementById('actionStatus');
                 if (statusEl) { statusEl.textContent = '正在清理中，请稍候...'; statusEl.className = 'cache-status'; }
+                // 两种清理实现共用此入口。常规重置后不能把进度缺失当作跨设备删除。
+                if (selected === 'regular') {
+                    try {
+                        localStorage.removeItem('stmn_sync_cx_initialized');
+                        localStorage.removeItem('stmn_sync_cx_server');
+                        if (window.localforage) {
+                            await window.localforage.createInstance({ name: 'stmn_sync_cx', storeName: 'records' }).clear();
+                        }
+                    } catch (err) {
+                        if (statusEl) { statusEl.textContent = '同步记录清理失败，请重试'; statusEl.className = 'cache-status error'; }
+                        return;
+                    }
+                }
                 if (onConfirm) { onConfirm(selected); return; }
                 // 内置实现（非主页）
                 if (selected === 'notes') {
@@ -1178,7 +1191,10 @@
                     var highlights = localStorage.getItem('cx_highlights');
                     var activeMs = localStorage.getItem('cx_active_ms');  // 保留累计使用时长（顾念微工显示进度）
                     for (var i = localStorage.length - 1; i >= 0; i--) {
-                        var k = localStorage.key(i); if (k) localStorage.removeItem(k);
+                        var k = localStorage.key(i);
+                        // localForage 回退到 localStorage 时，同样保留正式书签与划线库。
+                        if (k && !/^cx\/(bookmarks|highlights)\//.test(k) &&
+                            !/^cx_(bookmarks|highlights|highlights_bak|highlights_bak_ts)$/.test(k)) localStorage.removeItem(k);
                     }
                     if (theme)      localStorage.setItem('readingTheme', theme);
                     if (fontSize)   localStorage.setItem('globalFontSize', fontSize);
@@ -1227,7 +1243,8 @@
                 _guideSec('book-open', '内容浏览', [
                     ['list', '纲目', '大纲结构视图，顶部有「大纲 / 大中纲 / 全部」按钮控制展开层级，点击每级前的符号可单独展开或收起'],
                     ['book-open', '听抄', '信息全文，多层级结构（大点、中点、小点等），适合深度阅读'],
-                    ['sunrise', '晨读翻页', '顶部星期标签可快速跳转，左右滑动或点箭头按钮切换，打开时自动定位到当天'],
+                    ['sunrise', '晨读翻页', '点击星期标签或左右滑动切换。想回到指定的那一天，可以添加书签'],
+                    ['calendar', '自动进度', '在设置中选好本周篇目，每周一自动前进一篇。每天首次打开时进入当天内容，也可从首页进入'],
                     ['sunrise', '晨读内容', '每天含纲目、晨兴喂养、信息选读、参读等板块'],
                     ['music', '诗歌', '诗歌图片浏览，点击图片可放大查看'],
                     ['file-text', '职事摘录', '职事信息摘录，按段落分段展示'],
@@ -1236,7 +1253,7 @@
                     ['layers', '视图记忆', '每篇自动记住上次的视图（纲目 / 听抄 / 晨读等），下次打开直接进入']
                 ]) +
                 _guideSec('volume-2', '朗读功能', [
-                    ['play', '播放控制', '底部控制栏：播放 / 暂停、进度条拖动、时间显示'],
+                    ['play', '播放控制', '在篇章页上方播放或暂停，拖动进度条定位。手机上向下阅读后，轻点正文可调出底部朗读栏'],
                     ['gauge', '变速朗读', '支持 0.5x ~ 2x 六档语速，朗读中也可随时切换'],
                     ['repeat', '循环播放', '点击循环按钮，反复朗读当前页面'],
                     ['highlighter', '朗读高亮', '朗读时自动高亮当前句子，跟随进度移动，方便跟读'],
@@ -1259,27 +1276,27 @@
                 ]) +
                 _guideSec('highlighter', '划线笔记', [
                     ['highlighter', '添加划线', '长按选择文字即可添加高亮、颜色标记或下划线'],
-                    ['trash', '删除标记', '点击已有划线，在弹出菜单中点击「删除」移除'],
-                    ['palette', '修改标记', '点击已有划线，选择「修改」更改颜色或样式'],
-                    ['sticky-note', '添加笔记', '点击划线旁的笔记图标，或选择「笔记」按钮输入内容'],
-                    ['pencil', '编辑笔记', '选择「修改笔记」编辑内容，或点击「删除」移除笔记'],
-                    ['eye', '查看笔记', '有笔记的划线旁显示笔记图标，点击可预览全文'],
-                    ['save', '自动保存', '划线和笔记保存在本机，卸载应用前不会丢失']
+                    ['palette', '修改标记', '点击已有划线，选择「修改标记」更改颜色或样式。「清除标记」会保留笔记'],
+                    ['sticky-note', '添加笔记', '选中文字或点击已有划线，选择「添加笔记」，输入内容后保存'],
+                    ['quill', '查看笔记', '点击文字旁的羽毛笔图标预览，长笔记可点「查看完整笔记」'],
+                    ['pencil', '编辑笔记', '选择「编辑笔记」修改内容。「删除笔记」需再次确认，已有标记会保留'],
+                    ['save', '本机保存', '划线和笔记保存在本机。清理数据或卸载前，请先做好备份']
                 ]) +
                 _guideSec('package', '内容与数据', [
                     ['package', '资源管理', '设置「内容与数据」中的「资源管理」可管理训练包，包含三个标签页'],
                     ['book', '默认标签', '当前内置的训练，可删除或重新安装'],
                     ['archive', '历史标签', '可下载的历史合辑训练包，支持单个或全部下载'],
                     ['download', '导入标签', '导入本地 TXT 文件（使用电脑版 iSilo 将 PDB 转换成 TXT）'],
-                    ['wifi-off', '离线使用', '安装到桌面后可完全离线阅读，无需网络'],
+                    ['wifi-off', '离线使用', '离线时可阅读已缓存或下载的内容。出发前请先打开需要的训练，确认资源已就绪'],
                     ['bookmark', '我的书签', '设置「内容与数据」中的「我的书签」可查看和管理所有书签'],
+                    ['repeat', '数据与同步', '通过局域网或 WebDAV 同步阅读和朗读进度、自动进度、书签、划线与笔记；训练资源需在各设备单独准备'],
                     ['trash', '清理数据', '设置「内容与数据」中的「清理数据」可选清除缓存和设置，或仅清除划线笔记']
                 ]) +
                 _guideSec('settings', '应用', [
-                    ['compass', '浮动导航栏', '向下滚动后，点击空白处顶部会出现快捷导航，含视图切换和设置按钮，5 秒无操作自动收起'],
+                    ['compass', '浮动导航栏', '在手机上向下滚动后，轻点正文或空白处可显示或收起上下栏。顶部可切换视图、搜索和打开设置，闲置 7 秒自动收起'],
                     ['corner-up-left', '返回导航', '按返回键逐层回退：内容→目录→主页→退出；弹框打开时返回键关闭弹框'],
-                    ['map-pin', '位置记忆', '自动记住每个页面（含晨读每天）的阅读位置，下次打开自动恢复'],
-                    ['image', '图片查看器', '单图：双指缩放、双击放大 / 还原、拖动平移；多图：上下滑动浏览'],
+                    ['map-pin', '页面记忆', '在 App 或已安装的网页版中，7 天内重新打开通常会回到上次停留的页面。启用自动进度后，每天首次打开优先进入当天内容'],
+                    ['image', '图片查看器', '单图可双指缩放、拖动平移，多图可上下滑动。点右上角关闭，左上角分享或保存'],
                     ['refresh-cw', '检查更新', '设置「应用」中的「检查更新」可查看是否有新版本'],
                     ['smartphone', '安装桌面', '添加到手机桌面后像原生应用一样使用，支持离线打开']
                 ]) +
@@ -1296,276 +1313,8 @@
         if (closeBtn) closeBtn.addEventListener('click', dlg.close);
     }
 
-    // 讯飞语记官方下载页（引擎引导跳转目标；不代发 APK，避免重新分发授权问题）
-    var IFLYTEK_URL = 'https://www.iflyrec.com/html/yujifluency.html';
-
-    // 朗读诊断对话框（仅 Capacitor APK 显示，位于「应用」区）
-    // 用途：排查荣耀/华为等设备「朗读完全没声音」问题。
-    // 数据来源：speech.js 的 CXSpeech.getDiagnostics()（环境/运行时/引擎/中文语音包）。
     function showTtsDiagnosticsDialog() {
-        var dlg = window.CX.openDialog({
-            id: 'cxTtsDiagMask',
-            html: [
-                '<div class="cx-dialog" style="max-width:420px;padding:0;position:relative;max-height:80vh;display:flex;flex-direction:column">',
-                '  <div style="padding:14px 16px 10px;font-size:16px;font-weight:600;color:var(--heading);flex-shrink:0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">',
-                '    <span style="display:inline-flex;align-items:center;gap:7px">' + cxIcon('search') + ' 朗读诊断</span>',
-                '    <button id="cxTtsDiagClose" style="width:28px;height:28px;border-radius:8px;border:none;background:transparent;color:var(--text-secondary);cursor:pointer;font-size:18px;display:flex;align-items:center;justify-content:center" title="关闭">' + cxIcon('x') + '</button>',
-                '  </div>',
-                '  <div style="flex:1;overflow-y:auto;padding:12px 16px 16px;line-height:1.6;font-size:13px;color:var(--text)" id="cxTtsDiagBody">',
-                '    <div style="text-align:center;color:var(--text-muted);padding:18px 0">正在检测朗读环境…</div>',
-                '  </div>',
-                '  <div style="flex-shrink:0;display:flex;border-top:1px solid var(--border)">',
-                '    <button id="cxTtsDiagCopy" style="flex:1;padding:13px;background:none;border:none;font-size:14px;color:var(--text-secondary);cursor:pointer;border-right:1px solid var(--border);-webkit-tap-highlight-color:transparent">复制诊断信息</button>',
-                '    <button id="cxTtsDiagSettings" style="flex:1;padding:13px;background:none;border:none;font-size:14px;font-weight:600;color:var(--brand);cursor:pointer;-webkit-tap-highlight-color:transparent">打开系统TTS设置</button>',
-                '  </div>',
-                '</div>'
-            ].join('')
-        });
-        if (!dlg) return;
-
-        var closeBtn = document.getElementById('cxTtsDiagClose');
-        if (closeBtn) closeBtn.addEventListener('click', dlg.close);
-
-        var bodyEl = document.getElementById('cxTtsDiagBody');
-        if (!bodyEl) return;
-
-        // ── 文案工具 ────────────────────────────────────────────────
-        function esc(s) {
-            return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        }
-        function row(label, val) {
-            return '<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px dashed var(--border)">' +
-                '<span style="color:var(--text-secondary);flex-shrink:0">' + label + '</span>' +
-                '<span style="text-align:right;word-break:break-all">' + val + '</span></div>';
-        }
-        function sec(title) {
-            return '<div style="font-size:14px;font-weight:600;color:var(--brand);margin:12px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--border)">' + title + '</div>';
-        }
-        function badge(ok, t) {
-            return ok ? '<span style="color:var(--success-text)">' + t + '</span>' : '<span style="color:var(--danger-text)">' + t + '</span>';
-        }
-
-        // 收集诊断数据（Promise，最多等 4s）
-        var collected = { copyText: '', ts: 0 };
-        function doRender(d) {
-            if (!bodyEl) return;
-            var h = [];
-            var n = d.native || {};
-            var env = d.env || {};
-            var rt  = d.runtime || {};
-
-            h.push(sec('设备'));
-            h.push(row('厂商', esc(n.manufacturer || '') + ' ' + esc(n.brand || '')));
-            h.push(row('型号', esc(n.model || '')));
-            h.push(row('系统', n.isHarmony ? '鸿蒙 (HarmonyOS)' : 'Android API ' + esc(n.sdkVersion)));
-
-            h.push(sec('引擎状态'));
-            h.push(row('引擎', n.engineName ? esc(n.engineName) : '<span style="color:var(--danger-text)">未初始化</span>'));
-            h.push(row('引擎标签', esc(n.engineInfo || '')));
-            // 已装引擎数（Java 侧 getEngines 枚举；旧 APK 无此字段时显示 — 不误报）
-            var engines = (n.engines && n.engines.length != null) ? n.engines : null;
-            var engineCount = engines ? engines.length : null;
-            h.push(row('已装 TTS 引擎', engineCount != null
-                ? (engineCount > 0
-                    ? '<span style="color:var(--success-text)">' + engineCount + ' 个</span>'
-                    : '<span style="color:var(--danger-text)">0 个（无可用引擎）</span>')
-                : '—（需升级 APK）'));
-            h.push(row('TTS 就绪', n.ttsReady === true ? badge(true, '是') : badge(false, '否')));
-            h.push(row('中文语音包', n.zhAvailable === true ? badge(true, '可用') : badge(false, '缺失/不可用')));
-            h.push(row('鸿蒙快速降级', n.isHarmony ? (esc(n.harmonyInfo || '') + '（失败1次即降级）') : '非鸿蒙设备'));
-            h.push(row('媒体音量', n.mediaVolume ? esc(n.mediaVolume) : '—（需升级 APK）'));
-
-            h.push(sec('运行时'));
-            h.push(row('当前引擎', esc(rt.engine === 'native' ? '原生 TTS' : (rt.engine === 'web' ? '浏览器朗读' : '未启动'))));
-            h.push(row('是否降级', rt.degraded ? badge(false, '已切换到浏览器朗读') : badge(true, '未降级')));
-            h.push(row('原生失败次数', esc(rt.nativeFailCount) + ' / ' + esc(rt.nativeFailTotal)));
-            h.push(row('最近错误', rt.lastError ? esc(rt.lastError) : '—'));
-            h.push(row('首音延迟', rt.lastSpeakMs ? rt.lastSpeakMs + ' ms' : '—'));
-            h.push(row('朗读请求', rt.nativeSpeakCalls != null ? esc(rt.nativeSpeakCalls) + ' 次（本次会话）' : '—'));
-            // 鸿蒙 speakDirect「假成功」关键线索：直读模式 + 位置停滞
-            var directCell;
-            if (n.isSpeakDirect === true) {
-                directCell = n.directStarted === false
-                    ? badge(false, 'speakDirect（未收到 onStart）')
-                    : badge(false, 'speakDirect（降级直读）');
-            } else if (n.isSpeakDirect === false) {
-                directCell = '否（文件播放）';
-            } else {
-                directCell = '—';
-            }
-            h.push(row('直读模式', directCell));
-            h.push(row('位置推进', rt.posStalled === true
-                ? '<span style="color:var(--danger-text)">停滞（疑似假出声）</span>'
-                : (rt.posStalled === false ? '正常' : '—')));
-            if (rt.lastDegradeReason) {
-                var reasonMap = { stall: '位置停滞', timeout: '播放超时', 'native-fail': '原生连续失败', 'no-plugin': '插件缺失' };
-                h.push(row('降级原因', esc(reasonMap[rt.lastDegradeReason] || rt.lastDegradeReason)));
-            }
-
-            // ── Web Speech API 详情（独立分区）──────────────────────────
-            var ws = d.webSpeech || {};
-            h.push(sec('Web 语音 (浏览器朗读)'));
-            // 三态：已测可用 / 已测不可用 / 未测
-            var wsBadge;
-            if (rt.webSpeechUsable === true) {
-                wsBadge = badge(true, '可用（已测）');
-            } else if (rt.webSpeechUsable === false) {
-                wsBadge = badge(false, '不可用（已测）');
-            } else {
-                wsBadge = '<span style="color:var(--text-muted)">— 未测（需实际朗读触发）</span>';
-            }
-            h.push(row('可用性', wsBadge));
-            h.push(row('API 支持', env.hasWebSpeech ? badge(true, 'speechSynthesis') : badge(false, '不支持')));
-            if (ws.error) {
-                h.push(row('状态', '<span style="color:var(--danger-text)">' + esc(ws.error) + '</span>'));
-            } else {
-                h.push(row('语音总数', esc(ws.voiceCount)));
-                h.push(row('中文语音', ws.zhVoices && ws.zhVoices.length
-                    ? '<span style="color:var(--success-text)">' + ws.zhVoices.length + ' 个</span><br><span style="font-size:11px;color:var(--text-muted)">' + esc(ws.zhVoices.join('；')) + '</span>'
-                    : '<span style="color:var(--danger-text)">0 个（系统缺中文语音包）</span>'));
-                h.push(row('合成状态', ws.speaking ? '朗读中' : (ws.paused ? '已暂停' : '空闲')));
-            }
-
-            // 结论/建议（区分四种场景：无引擎 / 有引擎但未就绪 / 有引擎缺语音包 / 其他）
-            // 无引擎判定：engines 字段存在且为空（旧 APK 无该字段时退回原逻辑）
-            var noEngine = (n.engines && n.engines.length === 0);
-            // 有引擎但 TTS 从未就绪：引擎是空壳/绑定初始化失败（鸿蒙安卓容器常见，如 engines=1 但 ttsReady=false）
-            var engineBroken = !!(n.engines && n.engines.length > 0 && n.ttsReady === false);
-            var tips = [];
-            if (noEngine) {
-                tips.push('未检测到任何 TTS 语音引擎（纯血鸿蒙安卓容器常见）。请点下方「获取讯飞语记」安装引擎，安装后回到本页点「打开系统TTS设置」将首选引擎切换为讯飞语记并下载中文语音包，再重试朗读。若安装后仍无声，请复制诊断信息反馈给我们。');
-            } else if (engineBroken) {
-                tips.push('检测到 TTS 引擎但引擎始终未就绪（安卓容器的空壳引擎常见）。请先完全退出应用后重新打开，排除初始化竞态；若仍无声，点下方「获取讯飞语记」安装引擎，安装后点「打开系统TTS设置」将首选引擎切换为讯飞语记并下载中文语音包，再重试朗读。若仍无效，请复制诊断信息反馈给我们。');
-            } else if (!n.ttsReady || n.zhAvailable === false) {
-                tips.push('TTS 引擎未就绪或缺少中文语音包。请点下方「打开系统TTS设置」，确认已下载中文语音包后重试朗读。');
-            } else if (rt.degraded) {
-                tips.push('当前已切换为浏览器朗读。若仍无声，请确认系统已下载中文语音包并允许本应用在后台运行。');
-            } else if (rt.posStalled === true || rt.lastDegradeReason === 'stall' || rt.lastDegradeReason === 'timeout' || !!rt.lastError) {
-                tips.push('朗读引擎已响应但未正常出声' + (rt.lastError ? '（' + rt.lastError + '）' : '') + '。请尝试：① 打开系统「文字转语音」更换其他 TTS 引擎并安装中文语音包；② 调高媒体音量后重试；③ 完全退出应用后重开。若仍无声，请复制诊断信息反馈给我们。');
-            } else if (env.useNativeTTS && !rt.nativeSpeakCalls && rt.lastSpeakMs == null) {
-                tips.push('尚未进行朗读。请先点击正文中的播放按钮朗读一次，再打开本诊断查看首音延迟。');
-            } else if (env.useNativeTTS && rt.nativeSpeakCalls > 0 && !rt.lastSpeakAt && !rt.degraded && !rt.nativeFailTotal) {
-                tips.push('本次会话已发起 ' + rt.nativeSpeakCalls + ' 次朗读请求，但引擎始终未出声。请先调高媒体音量（边播放边按音量上键），再打开系统「文字转语音」设置试听引擎；若试听有声而本应用无声，请复制诊断信息反馈给我们。');
-            } else {
-                tips.push('当前未发现明显异常。若仍无声，请复制诊断信息，重新打开「问题反馈」粘贴发送给我们。');
-            }
-            h.push(sec('建议'));
-            tips.forEach(function(t) {
-                h.push('<div style="padding:6px 8px;background:var(--bg-secondary,rgba(0,0,0,.04));border-radius:6px;margin-top:6px;font-size:12px;color:var(--text-secondary);line-height:1.5">' + esc(t) + '</div>');
-            });
-
-            // 无引擎或引擎空壳时：引擎下载引导按钮（跳官方下载页，不代发 APK）
-            if (noEngine || engineBroken) {
-                h.push('<button id="cxTtsDiagGetEngine" style="display:block;width:100%;margin-top:8px;padding:10px;background:var(--brand);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;-webkit-tap-highlight-color:transparent">获取讯飞语记（TTS 引擎）</button>');
-            }
-
-            bodyEl.innerHTML = h.join('');
-
-            // 引擎下载引导：打开讯飞语记官方页面
-            var getEngineBtn = document.getElementById('cxTtsDiagGetEngine');
-            if (getEngineBtn) {
-                getEngineBtn.addEventListener('click', function() {
-                    var nativeTTS = null;
-                    try {
-                        if (window.Capacitor && window.Capacitor.Plugins) {
-                            nativeTTS = window.Capacitor.Plugins.NativeTTS || window.Capacitor.Plugins.TTSPlugin || null;
-                        }
-                    } catch(e) {}
-                    if (nativeTTS && typeof nativeTTS.openEngineDownload === 'function') {
-                        // Java 侧打开（可选实现，兼容旧 APK 走浏览器分支）
-                        nativeTTS.openEngineDownload().catch(function() {
-                            window.open(IFLYTEK_URL, '_blank');
-                        });
-                    } else {
-                        window.open(IFLYTEK_URL, '_blank');
-                    }
-                });
-            }
-
-            // 复制用纯文本
-            var lines = [];
-            function L(k, v) { lines.push(k + ': ' + v); }
-            L('诊断时间', new Date().toLocaleString('zh-CN'));
-            L('厂商', (n.manufacturer || '') + ' ' + (n.brand || ''));
-            L('型号', n.model || '');
-            L('系统', (n.isHarmony ? '鸿蒙' : 'Android API') + (n.sdkVersion ? ' ' + n.sdkVersion : ''));
-            L('TTS引擎', n.engineName || '');
-            L('引擎标签', n.engineInfo || '');
-            L('已装TTS引擎', n.engines ? n.engines.length + '个' : '');
-            L('TTS就绪', n.ttsReady);
-            L('中文语音包', n.zhAvailable);
-            L('鸿蒙快速降级', n.isHarmony);
-            L('当前引擎', rt.engine || '');
-            L('是否降级', rt.degraded);
-            L('失败次数', rt.nativeFailCount + '/' + rt.nativeFailTotal);
-            L('最近错误', rt.lastError || '');
-            L('首音延迟', rt.lastSpeakMs ? rt.lastSpeakMs + 'ms' : '');
-            L('朗读请求', rt.nativeSpeakCalls != null ? rt.nativeSpeakCalls + '次' : '');
-            L('直读模式', n.isSpeakDirect === true ? ('speakDirect' + (n.directStarted === false ? '（未开始）' : '')) : (n.isSpeakDirect === false ? '否' : ''));
-            L('位置推进', rt.posStalled === true ? '停滞（疑似假出声）' : (rt.posStalled === false ? '正常' : ''));
-            L('降级原因', rt.lastDegradeReason || '');
-            L('媒体音量', n.mediaVolume || '');
-            var ws = d.webSpeech || {};
-            L('Web语音可用性', rt.webSpeechUsable === true ? '可用' : (rt.webSpeechUsable === false ? '不可用' : '未测'));
-            L('Web语音API', env.hasWebSpeech ? '支持' : '不支持');
-            L('Web语音总数', ws.voiceCount != null ? ws.voiceCount : '');
-            L('Web中文语音', ws.zhVoices ? ws.zhVoices.length + '个' : '');
-            L('Web语音详情', ws.zhVoices ? ws.zhVoices.join(';') : '');
-            L('Web合成状态', ws.speaking ? '朗读中' : (ws.paused ? '已暂停' : '空闲'));
-            L('运行环境', env.isNative ? 'APK' : '浏览器');
-            collected.copyText = lines.join('\n');
-            collected.ts = new Date().toISOString();
-        }
-
-        if (window.CXSpeech && window.CXSpeech.getDiagnostics) {
-            window.CXSpeech.getDiagnostics().then(doRender).catch(function(e) {
-                if (bodyEl) bodyEl.innerHTML = '<div style="text-align:center;color:var(--danger-text);padding:18px 0">诊断失败：' + esc(String((e && e.message) || e)) + '</div>';
-            });
-        } else {
-            bodyEl.innerHTML = '<div style="text-align:center;color:var(--danger-text);padding:18px 0">诊断接口未就绪，请确认已加载最新版本</div>';
-        }
-
-        // ── 复制诊断信息 ─────────────────────────────────────────────
-        var copyBtn = document.getElementById('cxTtsDiagCopy');
-        if (copyBtn) {
-            copyBtn.addEventListener('click', function() {
-                var text = collected.copyText || '';
-                if (!text) { copyBtn.textContent = '检测中…'; return; }
-                var done = function() {
-                copyBtn.innerHTML = (window.CX_ICON ? window.CX_ICON('check') : '') + ' 已复制';
-                    setTimeout(function() { copyBtn.textContent = '复制诊断信息'; }, 2000);
-                };
-                function fallbackCopy(t) {
-                    var ta = document.createElement('textarea');
-                    ta.value = t;
-                    ta.style.position = 'fixed';
-                    ta.style.opacity = '0';
-                    document.body.appendChild(ta);
-                    ta.select();
-                    try { document.execCommand('copy'); } catch(e) {}
-                    document.body.removeChild(ta);
-                }
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(text).then(done).catch(function() { fallbackCopy(text); done(); });
-                } else { fallbackCopy(text); done(); }
-            });
-        }
-
-        // ── 打开系统 TTS 设置 ────────────────────────────────────────
-        var settingsBtn = document.getElementById('cxTtsDiagSettings');
-        if (settingsBtn) {
-            settingsBtn.addEventListener('click', function() {
-                var nativeTTS = null;
-                try {
-                    if (window.Capacitor && window.Capacitor.Plugins) {
-                        nativeTTS = window.Capacitor.Plugins.NativeTTS || window.Capacitor.Plugins.TTSPlugin || null;
-                    }
-                } catch(e) {}
-                if (nativeTTS && typeof nativeTTS.openTtsSettings === 'function') {
-                    nativeTTS.openTtsSettings();
-                }
-            });
-        }
+        window.SharedTTS.openDiagnostics(window.CX, 'cx', cxIcon);
     }
 
     // 赞助对话框
@@ -1583,7 +1332,7 @@
             id: 'cxSponsorMask',
             html: [
                 '<div class="cx-sponsor-box">',
-                '  <div class="cx-sponsor-close" id="cxSponsorClose">' + cxIcon('x') + '</div>',
+                '  <button type="button" class="cx-sponsor-close" aria-label="关闭" id="cxSponsorClose">' + cxIcon('x') + '</button>',
                 '  <div class="cx-sponsor-title">' + cxIcon('heart') + ' 顾念微工</div>',
                 '  <div class="cx-sponsor-desc">蒙福有余，可助这盏灯不灭</div>',
                 '  <div class="cx-sponsor-tabs">',
@@ -1597,10 +1346,9 @@
         });
         if (!dlg) return;
 
-        // 关闭 & 标签切换（t === mask 空白区由 openDialog 统一处理）
+        dlg.mask.querySelector('#cxSponsorClose').addEventListener('click', dlg.close);
         dlg.mask.addEventListener('click', function(e) {
             var t = e.target;
-            if (t.id === 'cxSponsorClose') { dlg.close(); return; }
             var tab = t.closest ? t.closest('.cx-sponsor-tab') : (t.classList.contains('cx-sponsor-tab') ? t : null);
             if (tab && tab.dataset.type) {
                 dlg.mask.querySelectorAll('.cx-sponsor-tab').forEach(function(b) { b.classList.remove('active'); });
@@ -1628,6 +1376,10 @@
                     errorText: '加载失败',
                     onLoad: function(img) {
                         img.style.cursor = 'zoom-in';
+                        img.tabIndex = 0;
+                        img.setAttribute('role', 'button');
+                        img.setAttribute('aria-haspopup', 'dialog');
+                        img.setAttribute('aria-controls', 'imageViewer');
                         img.addEventListener('click', function() {
                             if (window.openImageViewer) window.openImageViewer(img.src);
                         });
@@ -1644,7 +1396,7 @@
     }
 
     // 反馈问题对话框
-    // APK 环境时在正文底部注入「朗读诊断」入口，点击关闭本弹窗并打开诊断弹窗
+    // 诊断弹窗叠在反馈上方，保留草稿与返回入口。
     // （朗读无声音场景的排查链路：反馈 → 诊断 → 建议/复制 → 回到反馈发送）
     function showFeedbackDialog() {
         var PUSH_URLS = (window.CX_SERVERS && window.CX_SERVERS.push) || [];
@@ -1658,43 +1410,33 @@
                 '<div class="cx-feedback-box">',
                 '  <div class="cx-feedback-header">',
                 '    <div class="cx-feedback-title">' + cxIcon('message-square') + ' 反馈问题</div>',
-                '    <button class="cx-feedback-close" id="cxFeedbackClose">' + cxIcon('x') + '</button>',
+                '    <button class="cx-feedback-close" aria-label="关闭" id="cxFeedbackClose">' + cxIcon('x') + '</button>',
                 '  </div>',
                 '  <div class="cx-feedback-body">',
-                '    <textarea class="cx-feedback-textarea" id="cxFeedbackText" maxlength="' + MAX_LEN + '" placeholder="请描述您遇到的问题或建议…"></textarea>',
+                '    <textarea class="cx-feedback-textarea" aria-label="反馈内容" id="cxFeedbackText" maxlength="' + MAX_LEN + '" placeholder="请描述您遇到的问题或建议…"></textarea>',
                 '    <div class="cx-feedback-count" id="cxFeedbackCount">0/' + MAX_LEN + '</div>',
-                '    <div class="cx-feedback-tip">请先确认已是最新版本，部分问题在新版中已修复。</div>',
-                isCapacitor ? '    <div class="cx-feedback-ttsdiag" id="cxFeedbackTtsDiag">' + cxIcon('search') + ' <span>朗读没声音？试试</span><button type="button" id="cxFeedbackTtsDiagBtn">朗读诊断</button></div>' : '',
+                '    <div class="cx-feedback-tip" id="cxFeedbackTip">发送时会附上设备信息、IP 及归属地和已有的错误日志。</div>',
+                window.SharedTTS && window.SharedTTS.openDiagnostics ? '    <div class="cx-feedback-ttsdiag" id="cxFeedbackTtsDiag">' + cxIcon('search') + ' <span>朗读没声音？试试</span><button type="button" id="cxFeedbackTtsDiagBtn">朗读诊断</button></div>' : '',
                 isCapacitor ? '    <div class="cx-feedback-ttsdiag" id="cxFeedbackFontDiag">' + cxIcon('type') + ' <span>字体显示不对？试试</span><button type="button" id="cxFeedbackFontDiagBtn">字体诊断</button></div>' : '',
-                '    <div class="cx-feedback-status" id="cxFeedbackStatus"></div>',
                 '  </div>',
+                '  <div class="cx-feedback-status" id="cxFeedbackStatus" role="status"></div>',
                 '  <div class="cx-feedback-actions">',
                 '    <button class="cx-feedback-cancel" id="cxFeedbackCancelBtn">取消</button>',
-                '    <button class="cx-feedback-submit" id="cxFeedbackSubmitBtn">发送</button>',
+                '    <button class="cx-feedback-submit" id="cxFeedbackSubmitBtn" aria-describedby="cxFeedbackTip">发送</button>',
                 '  </div>',
                 '</div>'
             ].join('')
         });
         if (!dlg) return;
 
-        setTimeout(function() {
-            var ta = document.getElementById('cxFeedbackText');
-            if (ta) ta.focus();
-        }, 100);
+        dlg.mask.querySelector('#cxFeedbackText').focus({preventScroll:true});
 
         var closeBtn = document.getElementById('cxFeedbackClose');
         if (closeBtn) closeBtn.addEventListener('click', dlg.close);
 
-        // ── 朗读诊断入口（仅 APK 渲染）：关闭本弹窗并打开诊断弹窗 ─────────
-        // 用 dlg.close()（pop 回调）而非直接关反馈弹层，保证返回栈只消耗一层，
-        // 随后打开诊断弹窗新 push 一层，返回键依次回到反馈 → 设置面板。
+        // 两个诊断入口都走 openDialog，返回键依次回到反馈、设置面板。
         var ttsDiagEntry = document.getElementById('cxFeedbackTtsDiagBtn');
-        if (ttsDiagEntry) {
-            ttsDiagEntry.addEventListener('click', function() {
-                dlg.close();
-                showTtsDiagnosticsDialog();
-            });
-        }
+        if (ttsDiagEntry) ttsDiagEntry.addEventListener('click', showTtsDiagnosticsDialog);
 
         // ── 字体诊断入口（仅 APK + SystemFont 插件可用时显示）：同上跳转逻辑 ──
         // 打开字体诊断弹窗（原生系统字体注册表 + 注入状态），返回键回到反馈。
@@ -1706,10 +1448,7 @@
                 var fontDiagRow = document.getElementById('cxFeedbackFontDiag');
                 if (fontDiagRow) fontDiagRow.style.display = 'none';
             } else {
-                fontDiagEntry.addEventListener('click', function() {
-                    dlg.close();
-                    showFontDiagnostics();
-                });
+                fontDiagEntry.addEventListener('click', showFontDiagnostics);
             }
         }
 
@@ -1735,6 +1474,7 @@
                 var text = textarea ? textarea.value.trim() : '';
                 if (!text) {
                     if (statusEl) { statusEl.textContent = '请输入反馈内容'; statusEl.className = 'cx-feedback-status error'; }
+                    if (textarea) textarea.focus();
                     return;
                 }
                 submitBtn.disabled = true;
@@ -1874,7 +1614,7 @@
                             // 发送成功，清除错误日志和崩溃日志
                             if (window.CX && window.CX.errorLog) window.CX.errorLog.clear();
                             if (window.CX && window.CX.nativeCrashLog) window.CX.nativeCrashLog.clear();
-            if (statusEl) { statusEl.textContent = '发送成功，感谢您的反馈！'; statusEl.className = 'cx-feedback-status success'; }
+                            if (statusEl) { statusEl.textContent = '发送成功，感谢您的反馈！'; statusEl.className = 'cx-feedback-status success'; }
                             setTimeout(dlg.close, 1800);
                         })
                         .catch(function() { clearTimeout(timer); tryPush(idx + 1); });
@@ -1930,8 +1670,12 @@
 
     function closeThemePanelInternal(panel, overlay) {
         panel.classList.remove('show');
+        var btn = document.querySelector('.theme-toggle-btn');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
         if (overlay) overlay.classList.remove('show');
         unlockPageScroll();
+        if (panel._opener && panel._opener.isConnected) panel._opener.focus({preventScroll:true});
+        panel._opener = null;
     }
 
     // 切换主题面板显示/隐藏
@@ -1941,7 +1685,11 @@
         var overlay = document.getElementById('themePanelOverlay');
         var willShow = !panel.classList.contains('show');
         if (willShow) {
+            panel._opener = document.activeElement;
             panel.classList.add('show');
+            panel.querySelector('.theme-panel-close').focus({preventScroll:true});
+            var btn = document.querySelector('.theme-toggle-btn');
+            if (btn) btn.setAttribute('aria-expanded', 'true');
             if (overlay) overlay.classList.add('show');
             lockPageScroll();
             // 打开面板时重新评估赞助按钮（面板停留期间跨过阈值也能显示）
@@ -1953,9 +1701,11 @@
                 }
             } catch(e) {}
             // 打开：push 关闭回调
-            window.CX.backStack.push(function() {
+            function closeSettings() {
                 closeThemePanelInternal(panel, overlay);
-            });
+            }
+            closeSettings.dialogMask = panel;
+            window.CX.backStack.push(closeSettings);
         } else {
             closeThemePanelInternal(panel, overlay);
             // 手动关闭：消耗对应 history 记录
@@ -1976,11 +1726,9 @@
     // 更新主题UI状态（仅 data-theme 选项，避免误清 lang-option 的 active）
     function updateThemeUI(theme) {
         document.querySelectorAll('.theme-option[data-theme]').forEach(function(option) {
-            if (option.getAttribute('data-theme') === theme) {
-                option.classList.add('active');
-            } else {
-                option.classList.remove('active');
-            }
+            var selected = option.getAttribute('data-theme') === theme;
+            option.classList.toggle('active', selected);
+            option.setAttribute('aria-pressed', String(selected));
         });
     }
 
@@ -2024,11 +1772,41 @@
     // 更新阅读语言选中态（独立 lang-option，不与主题选项互相干扰）
     function updateLangUI(mode) {
         document.querySelectorAll('.lang-option').forEach(function(option) {
-            if (option.getAttribute('data-lang') === mode) {
-                option.classList.add('active');
-            } else {
-                option.classList.remove('active');
-            }
+            var selected = option.getAttribute('data-lang') === mode;
+            option.classList.toggle('active', selected);
+            option.setAttribute('aria-pressed', String(selected));
+        });
+    }
+
+    // ── 界面风格（新版 / 经典版）──────────────────────────────────────
+    // 经典版 = 2026-12 界面改版前的旧版界面（classic.css + 旧版 DOM 结构）
+    var UI_STYLE_KEY = 'cx_ui_style';
+    function getInitialUiStyle() {
+        try {
+            return localStorage.getItem(UI_STYLE_KEY) === 'classic' ? 'classic' : 'modern';
+        } catch (e) { return 'modern'; }
+    }
+
+    // 切换界面风格：写 localStorage → 重载当前页面（样式表与 DOM 结构按新模式重建，保留当前 hash）
+    window.setUiStyle = function(mode) {
+        mode = (mode === 'classic') ? 'classic' : 'modern';
+        var current = getInitialUiStyle();
+        try {
+            if (mode === 'classic') localStorage.setItem(UI_STYLE_KEY, 'classic');
+            else localStorage.removeItem(UI_STYLE_KEY);
+        } catch (e) {}
+        updateUiStyleUI(mode);
+        if (mode === current) return;
+        if (window.CXRenderer && window.CXRenderer.saveStylePosition) window.CXRenderer.saveStylePosition();
+        try { window.location.reload(); } catch (e) {}
+    };
+
+    // 更新界面风格选中态（独立选择器，不与主题/语言选项互相干扰）
+    function updateUiStyleUI(mode) {
+        document.querySelectorAll('[data-ui-style-opt]').forEach(function(option) {
+            var selected = option.getAttribute('data-ui-style-opt') === mode;
+            option.classList.toggle('active', selected);
+            option.setAttribute('aria-pressed', String(selected));
         });
     }
     
@@ -2530,19 +2308,29 @@
         var plugin = window.Capacitor && window.Capacitor.Plugins &&
                      window.Capacitor.Plugins.SystemFont;
         if (!plugin || typeof plugin.getDiagnostics !== 'function') return;
+        // 先打开，异步结果只填入这一次的弹窗，避免返回后才突然弹出。
+        var dlg = openFontDiagDialog();
+        if (!dlg) return;
+        function fill(report) {
+            if (!dlg.mask.isConnected) return;
+            var text;
+            try { text = JSON.stringify(report, null, 1); } catch (e) { text = String(report); }
+            dlg.mask.querySelector('#cxFontDiagText').value = text;
+            dlg.mask.querySelector('#cxFontDiagCopy').disabled = false;
+        }
         plugin.getDiagnostics().then(function(native) {
             var report = { native: native, web: collectWebFontProbe() };
             // 主题字体目录详情（各字体文件大小/可读性）与注入过程记录一并输出
             if (typeof plugin.getThemeFontInfo === 'function') {
                 plugin.getThemeFontInfo().then(function(themeInfo) {
                     report.themeFontInfo = themeInfo;
-                    openFontDiagDialog(report);
-                }).catch(function() { openFontDiagDialog(report); });
+                    fill(report);
+                }).catch(function() { fill(report); });
             } else {
-                openFontDiagDialog(report);
+                fill(report);
             }
         }).catch(function(err) {
-            openFontDiagDialog({
+            fill({
                 nativeError: String(err && err.message || err),
                 web: collectWebFontProbe()
             });
@@ -2550,30 +2338,26 @@
     }
 
     // 诊断结果弹框：完整 JSON 放只读 textarea，一键复制后发给开发者
-    function openFontDiagDialog(report) {
-        var text;
-        try { text = JSON.stringify(report, null, 1); } catch (e) { text = String(report); }
+    function openFontDiagDialog() {
         var dlg = window.CX.openDialog({
             id: 'cxFontDiagMask',
             html: [
                 '<div class="cx-dialog" style="width:min(360px,calc(100vw - 40px))">',
                 '  <div class="cx-dialog-title">' + cxIcon('type') + ' 字体诊断</div>',
-                '  <div class="cx-dialog-desc">点「复制全部」后粘贴发给开发者，用于分析系统字体注入方案</div>',
-                '  <div style="padding:0 16px 12px">',
-                '    <textarea class="cx-feedback-textarea" id="cxFontDiagText" readonly ',
-                '      style="height:300px;font-size:11px;line-height:1.45;font-family:monospace"></textarea>',
-                '    <div class="cx-feedback-tip" id="cxFontDiagTip">长按文本也可手动全选复制</div>',
+                '  <div class="cx-dialog-desc">复制后关闭诊断，粘贴到反馈中。</div>',
+                '  <div class="cx-font-diag-body">',
+                '    <textarea class="cx-feedback-textarea" id="cxFontDiagText" aria-label="字体诊断结果" readonly placeholder="正在读取字体信息…"></textarea>',
+                '    <div class="cx-feedback-tip" id="cxFontDiagTip" role="status">长按文本也可手动全选复制</div>',
                 '  </div>',
                 '  <div class="cx-dialog-actions">',
                 '    <button class="cx-dialog-cancel" id="cxFontDiagClose">关闭</button>',
-                '    <button class="cx-dialog-confirm" id="cxFontDiagCopy" style="color:var(--brand)">复制全部</button>',
+                '    <button class="cx-dialog-confirm" id="cxFontDiagCopy" disabled style="color:var(--brand)">复制全部</button>',
                 '  </div>',
                 '</div>'
             ].join('')
         });
         if (!dlg) return;
         var ta = document.getElementById('cxFontDiagText');
-        if (ta) ta.value = text;
         dlg.mask.addEventListener('click', function(e) {
             if (e.target.id === 'cxFontDiagClose') { dlg.close(); return; }
             if (e.target.id === 'cxFontDiagCopy') {
@@ -2583,10 +2367,11 @@
                     if (ta) { ta.focus(); ta.select(); }
                     ok = document.execCommand('copy');
                 } catch (e2) {}
-            if (tip) tip.textContent = ok ? '已复制到剪贴板' : '复制失败，请长按文本手动复制';
+                if (tip) tip.textContent = ok ? '已复制到剪贴板' : '复制失败，请长按文本手动复制';
                 e.stopPropagation();
             }
         });
+        return dlg;
     }
 
     // 应用字体大小
@@ -2601,12 +2386,14 @@
         const display = document.getElementById('fontSizeDisplay');
         if (display) {
             display.textContent = size + 'px';
+            display.setAttribute('aria-label', '当前字号 ' + size + ' 像素，恢复默认 18 像素');
         }
         
         // 更新滑块位置
         const slider = document.getElementById('fontSizeSlider');
         if (slider) {
             slider.value = currentSizeIndex;
+            slider.setAttribute('aria-valuetext', size + ' 像素');
         }
         // 步进按钮到达两端时置灰
         const minus = document.getElementById('fontSizeMinus');

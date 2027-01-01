@@ -82,6 +82,7 @@ npm run restore:app-update
 
 ## CONVENTIONS
 - **Git 提交信息必须使用简体中文**（Conventional Commits 的 `type(scope)` 前缀可保留英文，如 `feat(sponsor): 合并同文字链接为一条`）；AI/工具生成的提交信息也不例外
+- **双界面切换（2026-12 新增）**：`localStorage.cx_ui_style = 'classic'` 启用经典版（2026-12 改版前的旧版界面），默认 modern。classic 模式停用 `css/style.css` 与 `css/home-modern.css`，启用 `css/classic.css`（旧版 style.css + 旧版 index 内联样式，规则均带 `html[data-ui-style="classic"]` 前缀；末尾附改版后新增功能样式补丁）。新增/修改界面时必须兼顾 `isClassicUi()` 分支（index.html 首页页头/卡片/年份行、renderer.js 页头与设置按钮挂载、nav-stack.js 浮动栏、theme-toggle.js 设置面板），并同步 classic.css 中的旧样式与功能补丁；切换入口在设置面板「界面风格」
 - 所有 Python 文件 UTF-8，首行 `# -*- coding: utf-8 -*-`
 - `output/` 是构建产物，不提交到 git（或按需提交用于部署）
 - `resource/` 按批次子目录组织，命名格式 `YYYY-季节`（如 `2025-秋季`）

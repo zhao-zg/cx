@@ -1,4 +1,4 @@
-﻿(function() {
+(function() {
     'use strict';
 
     // 页面加载时间戳：用于过滤 iOS/Android PWA 在加载后短时间内触发的虚假 popstate
@@ -163,7 +163,10 @@
 
     var _el = null;        // 浮动导航栏 DOM 元素
     var _ttsEl = null;     // 浮动朗读栏 DOM 元素（克隆）
-    var _timer = null;     // 5 秒自动隐藏定时器
+    var _timer = null;
+    var _pressed = false;  // 按住或拖动中，松手再计时
+    var _keepFocus = false; // 键盘操作或原生语速选择器打开中
+    var _pageObserver = null;
     var HIDE_DELAY = 7000;
     // 供 renderer.js 回到顶部按钮复用同一空闲收起时长，避免两处常量各自维护
     try {
@@ -172,9 +175,70 @@
     } catch (e) {}
     function resetTimer() {
         clearTimeout(_timer);
+        if (_pressed || _keepFocus || !_el || !_el.classList.contains('show')) return;
         _timer = setTimeout(hide, HIDE_DELAY);
     }
     var _ttsSyncCleanup = null;
+
+    function bindActivity(bar) {
+        function press(e) {
+            _pressed = true;
+            _keepFocus = e.target.tagName === 'SELECT';
+            resetTimer();
+        }
+        bar.addEventListener('touchstart', press, { passive: true });
+        bar.addEventListener('mousedown', press);
+        bar.addEventListener('focusin', function(e) {
+            // 普通点按也会留下焦点，不能因此永久取消 7s 收起。
+            _keepFocus = !_pressed || e.target.tagName === 'SELECT';
+            resetTimer();
+        });
+        bar.addEventListener('keydown', function() {
+            _keepFocus = true;
+            resetTimer();
+        });
+        bar.addEventListener('focusout', function() {
+            _keepFocus = false;
+            resetTimer();
+        });
+    }
+
+    // 鼠标可能在栏外松开；捕获阶段处理，不依赖目标是否阻止冒泡。
+    function release() {
+        if (!_pressed) return;
+        _pressed = false;
+        resetTimer();
+    }
+    document.addEventListener('mouseup', release, true);
+    document.addEventListener('touchend', release, true);
+    document.addEventListener('touchcancel', release, true);
+    window.addEventListener('blur', release);
+
+    function setBarVisible(bar, visible) {
+        if (!bar) return;
+        bar.classList.toggle('show', visible);
+        if (visible) {
+            bar.removeAttribute('inert');
+            bar.removeAttribute('aria-hidden');
+        } else {
+            if (bar.contains(document.activeElement)) document.activeElement.blur();
+            bar.setAttribute('inert', '');
+            bar.setAttribute('aria-hidden', 'true');
+            // 旧 WebView 不支持 inert；每次显示都会重新克隆，无需恢复旧节点的 tabIndex。
+            if (!('inert' in bar)) {
+                var controls = bar.querySelectorAll('a,button,input,select,[tabindex]');
+                for (var i = 0; i < controls.length; i++) controls[i].tabIndex = -1;
+            }
+        }
+    }
+
+    // 界面风格：classic = 旧版界面（设置面板「界面风格」写入 localStorage.cx_ui_style）
+    function isClassicUi() {
+        try {
+            if (window.CX_IS_CLASSIC_UI) return !!window.CX_IS_CLASSIC_UI();
+            return !!(document.documentElement && document.documentElement.getAttribute('data-ui-style') === 'classic');
+        } catch (e) { return false; }
+    }
 
     /* 获取当前页面的 .page-navigation（章节 tab 栏；跳过浮动栏里的克隆） */
     function getPageNav() {
@@ -199,6 +263,7 @@
             _el.className = 'cx-float-nav';
             _el.setAttribute('role', 'navigation');
             _el.setAttribute('aria-label', '章节导航');
+            bindActivity(_el);
             document.body.appendChild(_el);
 
             // 浮动栏内部点击：阻止冒泡（防止触发外部 document 隐藏逻辑）
@@ -238,23 +303,82 @@
         return '<svg class="cx-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + fallback + '</svg>';
     }
 
-    /* 将当前 .page-navigation 的内容同步到浮动栏（单行 48px：返回 | 视图 tab | 搜索 | 设置） */
-    function syncContent() {
-        var pageNav = getPageNav();
-        if (!pageNav) return false;
-        var el = ensureEl();
-
-        // 克隆 tab 栏，清除 id 防止页面出现重复 id（如 cx-search-btn）
+    // 两版共享克隆逻辑：原生 cloneNode 会复制内联 onclick，但不会复制页内防重跳的事件处理器。
+    function cloneNavigation(pageNav) {
         var cloned = pageNav.cloneNode(true);
         var withId = cloned.querySelectorAll('[id]');
         for (var i = 0; i < withId.length; i++) {
-            // 搜索按钮的点击是按 id 绑定的（renderer.js initSearchBtn / search.js init），
-            // 克隆体清除 id 后监听会丢失 → 先打 data 标记，下方补绑打开搜索
+            // 搜索按钮点击按 id 绑定；克隆体清 id 后监听丢失 → 打标记后补绑
             if (withId[i].getAttribute('id') === 'cx-search-btn') {
                 withId[i].setAttribute('data-cx-search-clone', '1');
             }
             withId[i].removeAttribute('id');
         }
+
+        var activeLink = cloned.querySelector('.nav-link.active');
+        if (activeLink) {
+            activeLink.setAttribute('aria-current', 'page');
+            if (!/\/ts$/.test(window.location.hash)) {
+                activeLink.onclick = function(e) { if (e && e.preventDefault) e.preventDefault(); };
+            }
+        }
+        return cloned;
+    }
+
+    /* 经典界面：旧版浮动栏 DOM（章节标题 + 右上设置按钮 + 克隆的 tab 栏） */
+    function syncContentClassic(el, pageNav) {
+        var cloned = cloneNavigation(pageNav);
+        var cloneSearchBtn = cloned.querySelector('[data-cx-search-clone]');
+        if (cloneSearchBtn) {
+            cloneSearchBtn.addEventListener('click', function(e) {
+                if (e && e.preventDefault) e.preventDefault();
+                hide();
+                if (window.CXSearch && window.CXSearch.open) {
+                    window.CXSearch.open();
+                } else {
+                    var orig = document.getElementById('cx-search-btn');
+                    if (orig) orig.click();
+                }
+            });
+        }
+
+        // 章节标题上下文（取当前页章节标题，提供定位信息）
+        var titleEl = document.createElement('div');
+        titleEl.className = 'cx-float-nav-title';
+        titleEl.setAttribute('aria-hidden', 'true');
+        var titleSrc = document.querySelector('.header--chapter .chapter-title');
+        titleEl.textContent = titleSrc ? titleSrc.textContent.trim() : '当前内容';
+
+        // 经典版保留原来的星芒按钮，和新版共用设置面板。
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cx-float-nav-settings';
+        btn.title = '设置';
+        btn.setAttribute('aria-label', '设置');
+        btn.innerHTML = '<svg class="cx-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/><path d="M4.2 4.2l4.3 4.3m7 7 4.3 4.3M4.2 19.8l4.3-4.3m7-7 4.3-4.3"/></svg>';
+        btn.onclick = function(e) {
+            e.stopPropagation();
+            hide();
+            if (window.toggleThemePanel) window.toggleThemePanel();
+        };
+
+        var head = document.createElement('div');
+        head.className = 'cx-float-nav-head';
+        head.appendChild(titleEl);
+        head.appendChild(btn);
+
+        el.innerHTML = '';
+        el.appendChild(head);
+        el.appendChild(cloned);
+        return true;
+    }
+
+    /* 将当前 .page-navigation 的内容同步到浮动栏（单行 48px：返回 | 视图 tab | 搜索 | 设置） */
+    function syncContent(pageNav) {
+        var el = ensureEl();
+        if (isClassicUi()) return syncContentClassic(el, pageNav);
+
+        var cloned = cloneNavigation(pageNav);
 
         // 搜索：从 tab 行移出、固定在右侧。旧样式靠 #cx-search-btn 命中，
         // 克隆清 id 后全部失效 → 改用类名 .cx-float-nav-search 承载样式
@@ -284,13 +408,6 @@
         var batchPath = '';
         var hashMatch = (window.location.hash || '').match(/^#\/([^\/]+)\//);
         if (hashMatch) batchPath = hashMatch[1];
-
-        // 点当前激活 tab：只收起浮层，不再走同 hash 的 navigate（否则整页 scrollTo(0,0) 跳回页首）
-        var activeLink = cloned.querySelector('.nav-link.active');
-        if (activeLink) {
-            activeLink.setAttribute('aria-current', 'page');
-            activeLink.onclick = function(e) { if (e && e.preventDefault) e.preventDefault(); };
-        }
 
         // 设置（齿轮与页头 theme-toggle-btn 同一图标）
         var settingsBtn = document.createElement('button');
@@ -345,7 +462,7 @@
     // ——— 浮动朗读栏：克隆原始 bottomControlBar 为固定覆盖层 ———
     function getTtsBar() {
         var bar = document.getElementById('bottomControlBar');
-        if (!bar || bar.style.display === 'none') return null;
+        if (!bar || bar.hidden || bar.style.display === 'none') return null;
         return bar;
     }
 
@@ -353,9 +470,11 @@
         if (!_ttsEl) {
             _ttsEl = document.createElement('div');
             _ttsEl.className = 'cx-float-tts-bar';
+            _ttsEl.setAttribute('role', 'group');
             _ttsEl.setAttribute('aria-label', '朗读控制');
+            bindActivity(_ttsEl);
             document.body.appendChild(_ttsEl);
-            _ttsEl.addEventListener('click', function(e) { e.stopPropagation(); });
+            _ttsEl.addEventListener('click', function(e) { e.stopPropagation(); resetTimer(); });
         }
         return _ttsEl;
     }
@@ -377,45 +496,63 @@
         var origProgress  = document.getElementById('progressBar');
         var origTime      = document.getElementById('speechTime');
         var origRate      = document.getElementById('rateSelect');
-        var origPlayPause = document.getElementById('playPauseBtn');
+        var origBtns      = orig.querySelectorAll('.control-btn');
         var cloneProgress  = cloned.querySelector('.progress-bar');
         var cloneTime      = cloned.querySelector('.speech-time');
         var cloneRate      = cloned.querySelector('.control-select');
         var cloneBtns      = cloned.querySelectorAll('.control-btn');
         var isSeekingClone = false;
+        var lastProgress;
+        var live = true;
 
         // ── 原始 → 克隆：镜像朗读状态变化 ──
         // 原生 range 的 value 是 IDL 属性，JS 赋值不会同步到 value 特性，
         // MutationObserver(attributes) 收不到 → 克隆条进度永远停在 0。
         // 改为定时轮询同步（仅在浮动栏显示期间运行，开销可忽略）。
+        function syncValues() {
+            if (!isSeekingClone && origProgress && cloneProgress) {
+                cloneProgress.value = origProgress.value;
+                lastProgress = cloneProgress.value;
+            }
+            if (origRate && cloneRate && cloneRate.value !== origRate.value && document.activeElement !== cloneRate) {
+                cloneRate.value = origRate.value;
+            }
+        }
+        syncValues(); // cloneNode 不复制 select 当前选中项
+        var syncTimer = setInterval(syncValues, 250);
         var observers = [];
-        if (origProgress && cloneProgress) {
-            var syncTimer = setInterval(function() {
-                if (!cloneProgress.isConnected || !origProgress.isConnected) return;
-                if (!isSeekingClone) cloneProgress.value = origProgress.value;
-                if (origTime && cloneTime) cloneTime.textContent = origTime.textContent;
-                if (origRate && cloneRate) cloneRate.value = origRate.value;
-            }, 250);
-            observers.push({ disconnect: function() { clearInterval(syncTimer); } });
-        }
         if (origTime && cloneTime) {
-            var timeIdx = observers.length;
-            observers.push(new MutationObserver(function() {
+            var timeObserver = new MutationObserver(function() {
                 cloneTime.textContent = origTime.textContent;
-            }));
-            observers[timeIdx].observe(origTime, { childList: true, characterData: true, subtree: true });
+                cloneTime.style.cssText = origTime.style.cssText;
+                // Android 插件延迟初始化后仍不可用时，原条会隐藏控件并显示提示。
+                if (origProgress && cloneProgress) cloneProgress.style.display = origProgress.style.display;
+                if (origRate && cloneRate) cloneRate.style.display = origRate.style.display;
+            });
+            timeObserver.observe(origTime, { childList: true, characterData: true, subtree: true, attributeFilter: ['style'] });
+            observers.push(timeObserver);
         }
-        if (origPlayPause) {
-            var ppIdx = observers.length;
-            observers.push(new MutationObserver(function() {
-                var clonePP = cloned.querySelector('.play-pause-btn');
-                if (clonePP) clonePP.innerHTML = origPlayPause.innerHTML;
-            }));
-            observers[ppIdx].observe(origPlayPause, { childList: true, subtree: true });
+
+        // speech.js 通过图标 style 切换播放态、替换 SVG 切换循环态；通知栏操作也走同一原按钮。
+        // 只更新按钮内容与状态，保留克隆按钮自身的焦点和监听器。
+        function bindButton(source, button) {
+            var attrs = ['class', 'style', 'title', 'aria-label', 'aria-pressed', 'disabled'];
+            var observer = new MutationObserver(function() {
+                attrs.forEach(function(name) {
+                    if (source.hasAttribute(name)) button.setAttribute(name, source.getAttribute(name));
+                    else button.removeAttribute(name);
+                });
+                button.innerHTML = source.innerHTML;
+            });
+            observer.observe(source, { attributes: true, childList: true, subtree: true });
+            observers.push(observer);
+            button.addEventListener('click', function() {
+                if (!live || !source.isConnected || source.disabled) return;
+                // 原按钮上直接绑定了 speech.js；不冒泡，否则 document 会把转发判作栏外点击。
+                source.dispatchEvent(new MouseEvent('click', { cancelable: true }));
+            });
         }
-        _ttsSyncCleanup = function() {
-            for (var j = 0; j < observers.length; j++) observers[j].disconnect();
-        };
+        for (var b = 0; b < cloneBtns.length; b++) bindButton(origBtns[b], cloneBtns[b]);
 
         // ── 克隆 → 原始：转发交互事件 ──
         // 进度条拖动由本层按坐标换算百分比后写入原始进度条（浮层与原条位置/宽度不同，
@@ -429,28 +566,18 @@
                 var p = ((clientX - rect.left - CLONE_THUMB / 2) / usable) * 100;
                 return Math.max(0, Math.min(100, p));
             }
-            function cloneBegin(clientX) {
-                isSeekingClone = true;
-                resetTimer();  // 拖动期间顺延自动收起
-                // 通知 speech.js 进入拖动状态（等同原始条的 mousedown）。
-                // 必须带坐标：无坐标的 clientX=0 会让原条先被算成 0%
-                var init = { bubbles: true };
-                if (typeof clientX === 'number') init.clientX = clientX;
-                origProgress.dispatchEvent(new MouseEvent('mousedown', init));
-            }
             function cloneApply(pct) {
+                if (!live || !origProgress.isConnected) return;
+                // input 本身就会让 speech.js 进入预览态，不能把浮层坐标传给原条换算。
+                isSeekingClone = true;
+                resetTimer();
                 cloneProgress.value = String(pct);
-                origProgress.value = String(pct);
+                lastProgress = cloneProgress.value;
+                origProgress.value = lastProgress;
                 origProgress.dispatchEvent(new Event('input', { bubbles: true }));
-            }
-            function cloneCommit() {
-                if (!isSeekingClone) return;
-                isSeekingClone = false;
-                origProgress.dispatchEvent(new Event('change', { bubbles: true }));
             }
             cloneProgress.addEventListener('touchstart', function(e) {
                 if (!e.touches || !e.touches.length) return;
-                cloneBegin(e.touches[0].clientX);
                 cloneApply(clonePctAt(e.touches[0].clientX));
             }, { passive: true });
             cloneProgress.addEventListener('touchmove', function(e) {
@@ -458,55 +585,86 @@
                 if (e.cancelable) e.preventDefault();
                 cloneApply(clonePctAt(e.touches[0].clientX));
             }, { passive: false });
-            // 同 speech.js：touchend preventDefault 抑制真机补发的兼容鼠标事件，
-            // 否则合成 mousedown 会经 cloneBegin 以克隆坐标系 clientX 派发给原条，
-            // 原条按自身 rect 算出错误 pct 并提交（点按跳错位置）。
+            // 同 speech.js：抑制真机补发兼容鼠标事件，避免二次提交。
             cloneProgress.addEventListener('touchend', function(e) {
                 if (e.cancelable) e.preventDefault();
                 cloneCommit();
             });
             cloneProgress.addEventListener('touchcancel', cloneCommit);
             cloneProgress.addEventListener('mousedown', function(e) {
-                cloneBegin(typeof e.clientX === 'number' ? e.clientX : undefined);
+                if (e.button === 0) cloneApply(clonePctAt(e.clientX));
             });
             cloneProgress.addEventListener('input', function() {
-                origProgress.value = cloneProgress.value;
-                origProgress.dispatchEvent(new Event('input', { bubbles: true }));
+                cloneApply(cloneProgress.value);
             });
             cloneProgress.addEventListener('change', function() {
+                // 键盘或辅助技术可能只有 change；补齐预览，但不重复提交刚松手的同一个值。
+                if (lastProgress !== cloneProgress.value) cloneApply(cloneProgress.value);
                 cloneCommit();
             });
-            cloneProgress.addEventListener('mouseup', function() {
-                cloneCommit();
-            });
+            document.addEventListener('mouseup', cloneCommit, true);
+            window.addEventListener('blur', cloneCommit);
+        }
+        function cloneCommit() {
+            if (!isSeekingClone || !origProgress.isConnected) return;
+            isSeekingClone = false;
+            origProgress.dispatchEvent(new Event('change', { bubbles: true }));
+            resetTimer();
         }
         if (cloneRate && origRate) {
             cloneRate.addEventListener('change', function() {
+                if (!live || !origRate.isConnected) return;
                 origRate.value = cloneRate.value;
                 origRate.dispatchEvent(new Event('change', { bubbles: true }));
+                _pressed = _keepFocus = false; // 原生选择器可能吞掉 mouseup
+                resetTimer();
             });
         }
-        // 按钮点击转发（播放/暂停、循环）
-        for (var b = 0; b < cloneBtns.length; b++) {
-            (function(cloneBtn, idx) {
-                cloneBtn.addEventListener('click', function() {
-                    if (orig.querySelectorAll('.control-btn')[idx]) {
-                        orig.querySelectorAll('.control-btn')[idx].click();
-                    }
-                });
-            })(cloneBtns[b], b);
-        }
+        _ttsSyncCleanup = function() {
+            live = false;
+            clearInterval(syncTimer);
+            for (var j = 0; j < observers.length; j++) observers[j].disconnect();
+            document.removeEventListener('mouseup', cloneCommit, true);
+            window.removeEventListener('blur', cloneCommit);
+            cloneCommit(); // 主动收起也要结束原条上的预览态
+        };
 
         el.innerHTML = '';
         el.appendChild(cloned);
         return true;
     }
 
+    // 同篇切签等 replaceState 导航不触发 hashchange。只观察 #app 和两栏直接父级，
+    // 避免每次经文渲染或朗读高亮都扫描正文，隐藏期间重绘也能释放旧控件引用。
+    function watchPage(pageNav) {
+        if (_pageObserver) _pageObserver.disconnect();
+        var source = document.getElementById('bottomControlBar');
+        _pageObserver = new MutationObserver(function() {
+            if (!pageNav.isConnected || (source && !source.isConnected)) {
+                destroy();
+                return;
+            }
+            if (!_el.classList.contains('show')) return;
+            var showing = _ttsEl && _ttsEl.classList.contains('show');
+            if (showing && !getTtsBar()) hideTts();
+            else if (!showing && syncTtsContent()) setBarVisible(_ttsEl, true);
+        });
+        var app = document.getElementById('app');
+        if (app) _pageObserver.observe(app, { childList: true });
+        _pageObserver.observe(pageNav.parentNode, { childList: true });
+        if (source) {
+            _pageObserver.observe(source.parentNode, { childList: true });
+            _pageObserver.observe(source, { attributeFilter: ['hidden', 'style'] });
+        }
+    }
+
     /* 显示浮动栏 */
     function show() {
-        if (!syncContent()) return;
+        var pageNav = getPageNav();
+        if (!pageNav || !syncContent(pageNav)) return;
         var el = ensureEl();
-        el.classList.add('show');
+        setBarVisible(el, true);
+        watchPage(pageNav);
         // 浮动栏（上导航 + 下朗读条）显示期间隐藏回到顶部按钮，避免两块浮层同时压在正文上
         document.documentElement.classList.add('cx-float-bars-visible');
         resetTimer();
@@ -522,19 +680,21 @@
         }
         // 朗读控制条始终与浮动导航栏成对出现：
         // idle 时点克隆的播放键同样可开始/继续朗读，避免想朗读时必须滚回顶部找原始控制条
-        syncTtsContent();
-        if (_ttsEl) {
-            _ttsEl.classList.add('show');
-        }
+        if (syncTtsContent()) setBarVisible(_ttsEl, true);
+    }
+
+    function hideTts() {
+        setBarVisible(_ttsEl, false);
+        if (_ttsSyncCleanup) { _ttsSyncCleanup(); _ttsSyncCleanup = null; }
     }
 
     /* 隐藏浮动栏 */
     function hide() {
         clearTimeout(_timer);
         document.documentElement.classList.remove('cx-float-bars-visible');
-        if (_el) _el.classList.remove('show');
-        if (_ttsEl) _ttsEl.classList.remove('show');
-        if (_ttsSyncCleanup) { _ttsSyncCleanup(); _ttsSyncCleanup = null; }
+        setBarVisible(_el, false);
+        hideTts();
+        _pressed = _keepFocus = false;
     }
 
     /* 上滑回到原始 tab 栏可见范围时自动隐藏浮动栏 */
@@ -545,13 +705,15 @@
     }, { passive: true });
 
     /* 路由变化时销毁浮动栏（下次进入新页面时重建，保证 tab 内容与页面同步） */
-    window.addEventListener('hashchange', function() {
+    function destroy() {
+        if (_pageObserver) { _pageObserver.disconnect(); _pageObserver = null; }
         hide();
         if (_el && _el.parentNode) _el.parentNode.removeChild(_el);
         _el = null;
         if (_ttsEl && _ttsEl.parentNode) _ttsEl.parentNode.removeChild(_ttsEl);
         _ttsEl = null;
-    });
+    }
+    window.addEventListener('hashchange', destroy);
 
     /* 判断点击是否落在"空白"区域（无交互意图） */
     function isEmptyAreaClick(e) {

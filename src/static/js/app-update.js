@@ -278,7 +278,9 @@
         var useStreamingFetch = typeof fetch === 'function';
 
         if (useStreamingFetch) {
-            var response = await fetch(url, { method: 'GET', cache: 'no-cache' });
+            var request = { method: 'GET', cache: 'no-cache' };
+            if (options.controller) request.signal = options.controller.signal;
+            var response = await fetch(url, request);
             if (!response.ok) throw new Error('HTTP ' + response.status);
 
             var contentLength = parseInt(response.headers.get('Content-Length') || '0', 10);
@@ -390,7 +392,7 @@
     }
     
     // 保存文件到 Capacitor Filesystem
-    async function saveToFilesystem(filepath, base64Data, directory) {
+    async function saveToFilesystem(filepath, base64Data, directory, checkCancelled) {
         var Filesystem = window.Capacitor.Plugins.Filesystem;
         if (!Filesystem) throw new Error('Filesystem 插件未加载');
         
@@ -401,7 +403,9 @@
             } catch (e) { }
         }
         
+        if (checkCancelled) checkCancelled();
         await Filesystem.writeFile({ path: filepath, data: base64Data, directory: directory, recursive: true });
+        if (checkCancelled) checkCancelled();
         var getUriResult = await Filesystem.getUri({ path: filepath, directory: directory });
         return getUriResult.uri;
     }
@@ -739,30 +743,37 @@
 
     // ==================== UI 工具函数 ====================
     
-    // 获取当前 APK 版本（异步）
-    function getCurrentApkVersion() {
-        return new Promise(function(resolve) {
-            var cachedVersion = localStorage.getItem('cx_apk_version');
-            
-            if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
-                window.Capacitor.Plugins.App.getInfo().then(function(info) {
-                    if (info.version) {
-                        localStorage.setItem('cx_apk_version', info.version);
-                        console.log('从 Capacitor 实时获取版本:', info.version, '包名:', info.id);
-                        resolve(info.version);
-                    } else {
-                        console.log('Capacitor 未返回版本号，使用缓存:', cachedVersion || '未知');
-                        resolve(cachedVersion || '未知');
-                    }
-                }).catch(function(err) {
-                    console.log('获取 Capacitor 版本失败:', err, '使用缓存:', cachedVersion || '未知');
-                    resolve(cachedVersion || '未知');
-                });
-            } else {
-                console.log('非 Capacitor 环境，当前版本:', cachedVersion || '未知');
-                resolve(cachedVersion || '未知');
+    // 实际运行版本：安装过热更时取热更版本（如 0.8.6），否则取安装包版本（如 0.8.0）。
+    // 包更弹窗显示「当前版本」若只取安装包 versionName，0.8.6 用户会看到 0.8.0，以为版本先退回去了
+    function preferRunningVersion(apkVersion) {
+        try {
+            if (window.CXHotUpdate && typeof window.CXHotUpdate.getState === 'function') {
+                return Promise.resolve(window.CXHotUpdate.getState()).then(function(st) {
+                    var av = (st && st.activeVersion) ? String(st.activeVersion) : '';
+                    // 只认正式版号 X.Y.Z；开发版标签（如 0.9.1045-dev.3.abc）留给开发版通道处理，避免版本比较算出乱值
+                    return /^\d+\.\d+\.\d+$/.test(av) ? av : apkVersion;
+                }).catch(function() { return apkVersion; });
             }
-        });
+        } catch (e) {}
+        return Promise.resolve(apkVersion);
+    }
+
+    // 获取当前 APK 版本（异步）
+    async function getCurrentApkVersion() {
+        var version;
+        try {
+            var app = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+            if (app) {
+                var info = await app.getInfo();
+                version = info && info.version;
+            }
+        } catch (err) { console.warn('获取 Capacitor 版本失败:', err); }
+        try {
+            if (version) localStorage.setItem('cx_apk_version', version);
+            else version = localStorage.getItem('cx_apk_version');
+        } catch (err) { console.warn('无法访问安装包版本缓存:', err); }
+        // 原生接口和缓存均不可用时，仍可能有正在运行的热更。
+        return preferRunningVersion(version || '未知');
     }
     
     // 格式化速率（KB/s 或 MB/s）
@@ -1089,7 +1100,7 @@
         html += '<div id="' + dialogId + '-panel-main" style="display:block;">';
         html += '<div style="padding:20px;">';
         html += '<div class="cx-update-title">' + icon + title + '</div>';
-        html += '<div id="' + statusId + '" class="cx-update-status">正在检查...</div>';
+        html += '<div id="' + statusId + '" class="cx-update-status" role="status">正在检查...</div>';
         html += '<button id="' + btnId + '" class="cx-update-btn" style="display:none;">立即更新应用</button>';
         html += '</div>';
         html += '<div style="padding:0 20px 20px;">';
@@ -1125,11 +1136,15 @@
                 if (el) el.style.display = (p === name) ? 'block' : 'none';
             });
             _panel = name;
+            var target = document.getElementById(dialogId + (name === 'main' ? '-hist-btn' : '-hist-back'));
+            if (target) target.focus();
         }
 
         // 进入子面板：向 CX.backStack 注册一条「回主面板」回调
         function _navTo(name) {
-            window.CX.backStack.push(function() { _show('main'); });
+            function backToMain() { _show('main'); }
+            backToMain.dialogMask = dlg.mask;
+            window.CX.backStack.push(backToMain);
             _show(name);
         }
 
@@ -1610,92 +1625,150 @@
         return '';
     }
 
+    // 返回键、遮罩、取消按钮都由宿主对话框统一关闭。只允许取消到交给系统安装器之前。
+    function openDevApkProgress() {
+        var controller, cancelWait, cancelled = false, finished = false;
+        var stop = new Promise(function(resolve) { cancelWait = resolve; });
+        var dialog = window.CX.openDialog({
+            id: 'devApkProgress',
+            html: '<div class="cx-dialog" role="dialog" aria-label="下载开发版安装包" style="padding:20px;box-sizing:border-box;max-height:85vh;overflow-y:auto;text-align:center;">' +
+                '<strong>下载开发版安装包</strong><p role="status">正在选择下载线路...</p>' +
+                '<progress max="100" value="5" style="width:100%"></progress><div data-info></div>' +
+                '<button type="button" style="margin-top:12px;min-height:44px;width:100%;color:inherit;background:transparent;border:1px solid currentColor;border-radius:8px;">取消下载</button></div>',
+            onClose: function() {
+                if (finished) return;
+                cancelled = true;
+                cancelWait();
+                if (controller) controller.abort();
+            }
+        });
+        if (!dialog) throw new Error('已有开发版安装包正在下载');
+        dialog.mask.querySelector('button').addEventListener('click', function(e) {
+            e.stopPropagation();
+            if (!cancelled && !finished) dialog.close();
+        });
+        function checkCancelled() { if (cancelled) throw new Error('已取消下载'); }
+        return {
+            checkCancelled: checkCancelled,
+            isCancelled: function() { return cancelled; },
+            newRequest: function() {
+                controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                return { controller: controller };
+            },
+            // 原生测速等接口不支持中断，取消后忽略迟到的结果。
+            wait: async function(task) {
+                var value = await Promise.race([task, stop]);
+                checkCancelled();
+                return value;
+            },
+            update: function(message, pct, speed, bytes) {
+                if (cancelled || finished) return;
+                dialog.mask.querySelector('p').textContent = message;
+                dialog.mask.querySelector('progress').value = pct;
+                dialog.mask.querySelector('[data-info]').textContent = pct + '%' +
+                    (bytes ? ' · ' + (bytes / 1048576).toFixed(2) + ' MB' : '') +
+                    (speed ? ' · ' + Math.round(speed) + ' KB/s' : '');
+            },
+            finish: function() {
+                if (cancelled || finished) return;
+                finished = true;
+                dialog.close();
+            }
+        };
+    }
+
     AppUpdate.downloadDevApk = async function(meta, opts) {
         opts = opts || {};
-        if (!meta || !opts.url) { alert('开发版安装包地址无效'); return; }
+        if (!meta || !opts.url) { alert('开发版安装包地址无效'); return { status: 'error', error: '开发版安装包地址无效' }; }
+        // 清单来自远端，不能把目录或编码后的分隔符传给原生文件系统。
+        var filename = meta.file || opts.url.split(/[?#]/)[0].split('/').pop();
+        if (typeof filename !== 'string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.apk$/i.test(filename)) {
+            alert('开发版安装包文件名无效');
+            return { status: 'error', error: '开发版安装包文件名无效' };
+        }
         var mirrors = opts.mirrors || ((window.CX_SERVERS && window.CX_SERVERS.githubMirrors) || []);
         if (!window.Capacitor || !window.Capacitor.Plugins) {
             var link = document.createElement('a');
             link.href = opts.url;
-            link.download = meta.file || opts.url.split('/').pop();
+            link.download = filename;
             link.style.display = 'none';
             document.body.appendChild(link);
             link.click();
             setTimeout(function() { document.body.removeChild(link); }, 100);
-            return;
+            return { status: 'done' };
         }
         var Filesystem = window.Capacitor.Plugins.Filesystem;
-        if (!Filesystem) { alert('Filesystem 插件未加载'); return; }
-        var filename = meta.file || opts.url.split('/').pop();
+        if (!Filesystem) { alert('Filesystem 插件未加载'); return { status: 'error', error: 'Filesystem 插件未加载' }; }
         var saveAttempts = [
             { dir: 'EXTERNAL', path: 'Download/' + filename, name: 'Download 目录' },
             { dir: 'CACHE', path: 'downloads/' + filename, name: '缓存目录' },
             { dir: 'DATA', path: 'downloads/' + filename, name: '数据目录' }
         ];
-        showApkDownloadProgress('正在选择下载线路...', 5, 0, 0);
+        var progress;
         try {
-            var sources = await _devRankSources(_devDownloadSources(opts.url, mirrors));
+            progress = openDevApkProgress();
+            var sources = await progress.wait(_devRankSources(_devDownloadSources(opts.url, mirrors)));
             var blob = null, lastErr = null;
             for (var i = 0; i < sources.length; i++) {
                 try {
-                    updateApkDownloadProgress(i > 0 ? ('线路下载或校验失败，切换线路（' + (i + 1) + '/' + sources.length + '）...') : '正在下载开发版安装包...', 10, 0, 0);
-                    var candBlob = await downloadFile(sources[i], function(message, progress, speed, downloaded) {
-                        updateApkDownloadProgress(message, Math.min(79, 10 + Math.round((progress || 0) * 0.69)), speed, downloaded);
-                    });
+                    progress.checkCancelled();
+                    progress.update(i > 0 ? ('线路下载或校验失败，切换线路（' + (i + 1) + '/' + sources.length + '）...') : '正在下载开发版安装包...', 10, 0, 0);
+                    var candBlob = await progress.wait(downloadFile(sources[i], progress.update, progress.newRequest()));
                     if (!candBlob) throw new Error('下载结果为空');
                     if (meta.size && candBlob.size !== meta.size) throw new Error('APK 大小不匹配: 已下载 ' + candBlob.size + ' 字节, 期望 ' + meta.size + ' 字节');
                     if (meta.sha256) {
-                        var candSha = await _devSha256Hex(candBlob);
+                        var candSha = await progress.wait(_devSha256Hex(candBlob));
                         if (!candSha || candSha !== String(meta.sha256).toLowerCase()) throw new Error('APK 校验失败（sha256 不匹配）');
                     }
                     blob = candBlob;
                     lastErr = null;
                     break;
                 } catch (e) {
+                    progress.checkCancelled();
                     lastErr = e;
                     blob = null;
                     console.warn('[开发版APK下载] 线路失败:', sources[i], e && e.message ? e.message : e);
                 }
             }
             if (!blob) throw (lastErr || new Error('所有下载线路都失败'));
-            if (meta.size && blob.size !== meta.size) throw new Error('APK 大小不匹配: 已下载 ' + blob.size + ' 字节, 期望 ' + meta.size + ' 字节');
-            if (meta.sha256) {
-                var actualSha = await _devSha256Hex(blob);
-                if (!actualSha || actualSha !== String(meta.sha256).toLowerCase()) throw new Error('APK 校验失败（sha256 不匹配）');
-            }
-            updateApkDownloadProgress('下载完成，正在保存...', 80, 0, blob.size);
-            var base64 = await blobToBase64(blob, function(progress) {
-                updateApkDownloadProgress('正在处理文件 (' + progress + '%)...', 80 + Math.round(progress * 0.1), 0, blob.size);
-            });
-            updateApkDownloadProgress('正在保存到本地...', 90, 0, blob.size);
+            progress.update('下载完成，正在保存...', 80, 0, blob.size);
+            var base64 = await progress.wait(blobToBase64(blob, function(pct) {
+                progress.update('正在处理文件 (' + pct + '%)...', 80 + Math.round(pct * 0.1), 0, blob.size);
+            }));
+            progress.update('正在保存到本地...', 90, 0, blob.size);
             var fileUri = null, savedDir = null;
             for (var s = 0; s < saveAttempts.length; s++) {
                 try {
-                    fileUri = await saveToFilesystem(saveAttempts[s].path, base64, saveAttempts[s].dir);
+                    progress.checkCancelled();
+                    fileUri = await saveToFilesystem(saveAttempts[s].path, base64, saveAttempts[s].dir, progress.checkCancelled);
                     savedDir = saveAttempts[s].name;
                     break;
                 } catch (e) {
+                    progress.checkCancelled();
                     if (s === saveAttempts.length - 1) throw new Error('无法保存文件: ' + e.message);
                 }
             }
+            progress.checkCancelled();
             if (!fileUri) throw new Error('文件保存失败');
-            updateApkDownloadProgress('准备安装...', 95, 0, blob.size);
+            progress.finish();
             var installed = false;
             var ApkInstaller = window.Capacitor.Plugins && window.Capacitor.Plugins.ApkInstaller;
             if (ApkInstaller) {
                 try {
-                    updateApkDownloadProgress('打开安装程序...', 98, 0, blob.size);
                     await ApkInstaller.install({ filePath: fileUri });
                     installed = true;
                 } catch (e) { console.error('[APK安装] ApkInstaller 失败:', e); }
             }
             if (!installed) alert('无法自动打开安装器\n\n文件已下载到: ' + savedDir + '\n文件: ' + filename + '\n\n请手动到文件管理器安装');
-            updateApkDownloadProgress('完成', 100, 0, blob.size);
-            setTimeout(function() { closeApkDownloadProgress(); }, 500);
+            return { status: 'done' };
         } catch (error) {
-            closeApkDownloadProgress();
+            if (progress && progress.isCancelled()) return { status: 'cancelled' };
             console.error('[开发版APK下载] 失败:', error);
-            alert('开发版安装包下载失败\n\n' + (error && error.message ? error.message : '未知错误'));
+            var message = error && error.message ? error.message : '未知错误';
+            alert('开发版安装包下载失败\n\n' + message);
+            return { status: 'error', error: message };
+        } finally {
+            if (progress) progress.finish();
         }
     };
 

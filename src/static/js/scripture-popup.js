@@ -863,11 +863,13 @@
     overlay.id = 'scripture-popup-overlay';
     overlay.className = 'cx-dialog-mask scripture-popup-overlay';
     overlay.setAttribute('aria-hidden', 'true');
+    overlay.setAttribute('inert', '');
 
     var box = document.createElement('div');
     box.className = 'cx-dialog scripture-popup';
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', 'scripture-popup-title');
 
     var header = document.createElement('div');
     header.className = 'scripture-popup-header';
@@ -931,13 +933,22 @@
       }
     });
 
-    return { overlay: overlay, title: title, body: body, backBtn: backBtn };
+    return { overlay: overlay, title: title, body: body, backBtn: backBtn, closeBtn: closeBtn };
   }
 
   var modal = null;
   function getModal() {
     if (!modal) modal = createModal();
     return modal;
+  }
+
+  var keyboardOrigin = null;
+  function hidePopup() {
+    modal.overlay.classList.remove('scripture-popup-overlay--open');
+    modal.overlay.setAttribute('inert', '');
+    if (keyboardOrigin && keyboardOrigin.isConnected) keyboardOrigin.focus({preventScroll:true});
+    keyboardOrigin = null;
+    modal.overlay.setAttribute('aria-hidden', 'true');
   }
 
   /* ═══════════════════════════ 导航栈 ═══════════════════════════ */
@@ -956,10 +967,7 @@
       } else {
         /* 最顶层 → 关闭弹框 */
         navStack = [];
-        if (modal) {
-          modal.overlay.classList.remove('scripture-popup-overlay--open');
-          modal.overlay.setAttribute('aria-hidden', 'true');
-        }
+        if (modal) hidePopup();
       }
     };
   }
@@ -1001,12 +1009,14 @@
   function renderFrame(frame) {
     var m = getModal();
     m.backBtn.style.display = navStack.length > 1 ? '' : 'none';
+    if (keyboardOrigin) (navStack.length > 1 ? m.backBtn : m.closeBtn).focus({preventScroll:true});
 
     if (frame.type === 'verses') {
       m.title.textContent = frame.label || (frame.refs || '').replace(/,/g, '、');
       var renderVersesFn = function () {
         /* 数据已缓存（预加载），直接渲染，避免 loading→内容 双重 innerHTML 导致闪屏 */
         m.body.innerHTML = renderVerseList(frame.refs, frame.verseKey || '', frame.ranges, frame.notes, frame.lang);
+        enableReferences(m.body);
         m.body.scrollTop = frame._scrollTop || 0;
       };
       /* 带 ranges/notes 的帧需要 refs 数据；refs 未就绪时等加载完成（失败自动回退引用串）；
@@ -1030,6 +1040,7 @@
         var noteArr = (_ds().notes || {})[baseKey(frame.verseKey)] || [];
         var text = noteArr[parseInt(frame.num, 10) - 1] || '（未找到注解）';
         m.body.innerHTML = renderFootnoteBody(text, frame.verseKey, frame.num);
+        enableReferences(m.body);
         bindCopyButton(m.body, text);
         m.body.scrollTop = frame._scrollTop || 0;
       };
@@ -1052,6 +1063,7 @@
         var refNotes = _xrn[frame.letter] || null;
         if (refs || refRanges || refNotes) {
           m.body.innerHTML = renderVerseList(refs, frame.verseKey || '', refRanges, refNotes, frame.lang);
+          enableReferences(m.body);
           m.body.scrollTop = frame._scrollTop || 0;
         } else {
           m.body.innerHTML = '<div class="scripture-popup-empty">（未找到串珠）</div>';
@@ -1298,6 +1310,7 @@
     if (!m.overlay.classList.contains('scripture-popup-overlay--open')) {
       navStack = [];
       m.overlay.classList.add('scripture-popup-overlay--open');
+      m.overlay.removeAttribute('inert');
       m.overlay.setAttribute('aria-hidden', 'false');
     }
   }
@@ -1316,10 +1329,8 @@
 
   /* ═══════════════════════════ 弹框开关 ═══════════════════════════ */
   function openModal(refs, labelText, ranges, notes, lang) {
-    var m = getModal();
+    ensureOpen();
     navStack = [];
-    m.overlay.classList.add('scripture-popup-overlay--open');
-    m.overlay.setAttribute('aria-hidden', 'false');
     navPush({ type: 'verses', refs: refs, ranges: ranges, notes: notes, lang: lang,
               label: labelText || (refs || '').replace(/,/g,'、') });
     /* navPush 内部已调用 backStack.push，无需再次 push */
@@ -1331,8 +1342,7 @@
     var n = navStack.length;
     navStack = [];
     _navBackStackFns = [];
-    modal.overlay.classList.remove('scripture-popup-overlay--open');
-    modal.overlay.setAttribute('aria-hidden', 'true');
+    hidePopup();
     if (n > 0 && window.CX && window.CX.backStack) {
       if (typeof window.CX.backStack.clear === 'function') {
         window.CX.backStack.clear(n);
@@ -1342,10 +1352,38 @@
     }
   }
 
-  /* ── ESC 关闭 ── */
+  /* 保留 span/sup，避免影响复制与朗读的文本坐标。键盘和触摸走同一点击委托。 */
+  var refSelector = '.scripture-ref[data-refs],.scripture-ref[data-x],.scripture-ref[data-n],.verse-ref[data-refs],.fn-ref,.xref-ref';
+  function enableReferences(root) {
+    root.querySelectorAll(refSelector).forEach(function(el) {
+      el.tabIndex = 0;
+      el.setAttribute('role', 'button');
+      if (el.dataset.fn) el.setAttribute('aria-label', '注解 ' + el.dataset.fn);
+      if (el.dataset.xr) el.setAttribute('aria-label', '串珠 ' + el.dataset.xr);
+    });
+  }
+
   document.addEventListener('keydown', function (e) {
     if ((e.key === 'Escape' || e.keyCode === 27) && modal && modal.overlay.classList.contains('scripture-popup-overlay--open')) {
       closeModal();
+      return;
+    }
+    if (e.key === 'Tab' && navStack.length && window.innerWidth < 600) {
+      // 手机上遮罩挡住全文，Tab 只在当前弹窗内循环；平板允许继续访问正文。
+      var first = navStack.length > 1 ? modal.backBtn : modal.closeBtn;
+      var links = modal.body.querySelectorAll('button,[tabindex="0"]');
+      var last = links[links.length - 1] || modal.closeBtn;
+      if (!modal.overlay.contains(e.target) || e.target === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+      return;
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches(refSelector)) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (!modal || !modal.overlay.contains(e.target)) keyboardOrigin = e.target;
+      e.target.click();
     }
   });
 
@@ -1383,6 +1421,7 @@
   /* ═══════════════════════════ 事件委托 ═══════════════════════════ */
   document.addEventListener('click', function (e) {
     var t = e.target;
+    if (t.closest && t.closest('.cx-note-icon')) return;
     while (t && t !== document) {
       /* .scripture-ref[data-refs/data-x/data-n] → 打开弹框，或若已在弹框内则 navPush 导航 */
       if (t.classList && t.classList.contains('scripture-ref') && t.dataset
@@ -1436,6 +1475,7 @@
       });
       if (newer !== html) p.innerHTML = newer;
     });
+    enableReferences(document.getElementById('app') || document);
   }
 
   if (document.readyState === 'loading') {
@@ -1456,6 +1496,7 @@
         var refs = (block.dataset.refs || '').trim();
         if (!refs) return;
         block.innerHTML = renderVerseList(refs);
+        enableReferences(block);
       });
       // 经文块渲染完成后，通知 highlight.js 重新计算字符偏移并恢复划线
       if (window.CXHighlight && window.CXHighlight.redoHighlights) {
@@ -1563,6 +1604,7 @@
         });
         out += esc(docText.slice(lastPos));
         block.innerHTML = out;
+        enableReferences(block);
       });
       if (window.CXHighlight && window.CXHighlight.redoHighlights) {
         window.CXHighlight.redoHighlights();
