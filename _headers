@@ -1,0 +1,7 @@
+# Cloudflare Pages 响应头配置（统一热更 v3：发布元数据不缓存）
+/hot/*
+  Cache-Control: no-store
+  Access-Control-Allow-Origin: *
+
+/sw.js
+  Cache-Control: no-cache, no-store, must-revalidate
